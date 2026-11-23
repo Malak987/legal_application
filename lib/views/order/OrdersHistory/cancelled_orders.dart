@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../../../constants/colors.dart';
 import '../../../services/api_client.dart';
 import '../../../state/session_scope.dart';
+import '../../../utils/app_localizations.dart';
+import '../../../utils/currency_formatter.dart';
+import '../../../utils/date_time_formatter.dart';
 import '../../../widgets/customapp_bar.dart';
 import '../../../widgets/custombtn.dart';
 import '../../../widgets/detailstext1.dart';
@@ -36,8 +39,7 @@ class CancelledOrdersState extends State<CancelledOrders> {
   }
 
   Future<void> _reload() {
-    final future = SessionScope.read(context)
-        .repository
+    final future = SessionScope.read(context).repository
         .fetchBookings(status: 'Cancelled')
         .then((rows) => rows.where(_isCancelled).toList());
     setState(() {
@@ -53,6 +55,9 @@ class CancelledOrdersState extends State<CancelledOrders> {
 
   @override
   Widget build(BuildContext context) {
+    final loc = AppLocalizations.of(context);
+    final language = loc.language;
+
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -60,7 +65,7 @@ class CancelledOrdersState extends State<CancelledOrders> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const CustomAppBar(text: 'Cancelled Bookings', text1: ''),
+              CustomAppBar(text: loc.cancelledBookings, text1: ''),
               const SizedBox(height: 20),
               Expanded(
                 child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -72,20 +77,30 @@ class CancelledOrdersState extends State<CancelledOrders> {
                     if (snapshot.hasError) {
                       return _CancelledPlaceholder(
                         icon: Icons.error_outline,
-                        title: 'Could not load cancelled bookings',
-                        detail: snapshot.error is ApiException
-                            ? (snapshot.error as ApiException).message
-                            : 'Please try again.',
+                        title: loc.t(
+                          'Could not load cancelled bookings',
+                          'تعذّر تحميل الحجوزات الملغاة',
+                        ),
+                        detail:
+                            snapshot.error is ApiException
+                                ? (snapshot.error as ApiException).message
+                                : loc.t(
+                                  'Please try again.',
+                                  'يُرجى المحاولة مرة أخرى.',
+                                ),
                         onRetry: _reload,
                       );
                     }
                     final bookings =
                         snapshot.data ?? const <Map<String, dynamic>>[];
                     if (bookings.isEmpty) {
-                      return const _CancelledPlaceholder(
+                      return _CancelledPlaceholder(
                         icon: Icons.event_busy_outlined,
-                        title: 'No cancelled bookings',
-                        detail: 'Appointments you cancel will appear here.',
+                        title: loc.cancelledBookings,
+                        detail: loc.t(
+                          'Appointments you cancel will appear here.',
+                          'المواعيد التي تلغيها ستظهر هنا.',
+                        ),
                       );
                     }
 
@@ -100,8 +115,18 @@ class CancelledOrdersState extends State<CancelledOrders> {
                               (b['lawyerName']?.toString() ?? '').trim();
                           final date = b['date']?.toString() ?? '';
                           final time = b['time']?.toString() ?? '';
-                          final hours = b['hours']?.toString() ?? '1';
+                          final hoursNum = (b['hours'] as num?)?.toInt() ?? 1;
+                          final hoursStr = loc.hoursCount(hoursNum);
                           final price = b['totalPrice']?.toString() ?? '0';
+                          final formattedPrice = CurrencyFormatter.format(
+                            price,
+                            language: language,
+                          );
+                          final dateTime = AppTimeFormatter.formatDateAndTime(
+                            date,
+                            time,
+                            language: language,
+                          );
 
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 10),
@@ -118,8 +143,9 @@ class CancelledOrdersState extends State<CancelledOrders> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Padding(
-                                          padding:
-                                              const EdgeInsets.only(top: 6),
+                                          padding: const EdgeInsets.only(
+                                            top: 6,
+                                          ),
                                           child: SizedBox(
                                             height: 80,
                                             width: 110,
@@ -129,13 +155,16 @@ class CancelledOrdersState extends State<CancelledOrders> {
                                               child: Image.asset(
                                                 'images/lawyer2.png',
                                                 fit: BoxFit.cover,
-                                                errorBuilder: (_, __, ___) =>
-                                                    const Center(
-                                                  child: Icon(
-                                                    Icons.person,
-                                                    color: AppColors.text3Color,
-                                                  ),
-                                                ),
+                                                errorBuilder:
+                                                    (_, __, ___) =>
+                                                        const Center(
+                                                          child: Icon(
+                                                            Icons.person,
+                                                            color:
+                                                                AppColors
+                                                                    .text3Color,
+                                                          ),
+                                                        ),
                                               ),
                                             ),
                                           ),
@@ -147,14 +176,18 @@ class CancelledOrdersState extends State<CancelledOrders> {
                                                 CrossAxisAlignment.start,
                                             children: [
                                               Text1(
-                                                text1: lawyerName.isEmpty
-                                                    ? 'Lawyer'
-                                                    : lawyerName,
+                                                text1:
+                                                    lawyerName.isEmpty
+                                                        ? loc.t(
+                                                          'Lawyer',
+                                                          'المحامي',
+                                                        )
+                                                        : lawyerName,
                                               ),
                                               Text2(
-                                                text2: '$date • $time (${hours}h)',
+                                                text2: '$dateTime ($hoursStr)',
                                               ),
-                                              Text1(text1: '\$$price'),
+                                              Text1(text1: formattedPrice),
                                             ],
                                           ),
                                         ),
@@ -163,20 +196,23 @@ class CancelledOrdersState extends State<CancelledOrders> {
                                     Padding(
                                       padding: const EdgeInsets.only(top: 8),
                                       child: CustomButton(
-                                        text: 'Re-Book',
+                                        text: loc.reBook,
                                         onTap: () {
                                           Navigator.push(
                                             context,
                                             MaterialPageRoute(
-                                              builder: (_) =>
-                                                  AvailabilityCalendarScheduleScreen(
-                                                lawyerId: lawyerId.isEmpty
-                                                    ? null
-                                                    : lawyerId,
-                                                lawyerName: lawyerName.isEmpty
-                                                    ? null
-                                                    : lawyerName,
-                                              ),
+                                              builder:
+                                                  (_) =>
+                                                      AvailabilityCalendarScheduleScreen(
+                                                        lawyerId:
+                                                            lawyerId.isEmpty
+                                                                ? null
+                                                                : lawyerId,
+                                                        lawyerName:
+                                                            lawyerName.isEmpty
+                                                                ? null
+                                                                : lawyerName,
+                                                      ),
                                             ),
                                           );
                                         },

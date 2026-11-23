@@ -8,6 +8,9 @@ import '../../widgets/customapp_bar.dart';
 import '../../widgets/custombtn.dart';
 import '../../widgets/detailstext1.dart';
 import '../../widgets/detailstext2.dart';
+import '../../utils/app_localizations.dart';
+import '../../utils/currency_formatter.dart';
+import '../../utils/date_time_formatter.dart';
 import '../availablitycalendar/avaialblity_calendar.dart';
 import '../reviews/writereview.dart';
 
@@ -50,20 +53,20 @@ class PastOrdersState extends State<PastOrders> {
   Future<void> _cancelBooking(String id) async {
     setState(() => _cancellingId = id);
     try {
-      await SessionScope.read(context)
-          .repository
-          .updateBookingStatus(id, 'Cancelled');
+      await SessionScope.read(
+        context,
+      ).repository.updateBookingStatus(id, 'Cancelled');
       if (!mounted) return;
       await _reload();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Booking cancelled.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Booking cancelled.')));
     } on ApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _cancellingId = null);
     }
@@ -88,9 +91,10 @@ class PastOrdersState extends State<PastOrders> {
                       return const Center(child: CircularProgressIndicator());
                     }
                     if (snapshot.hasError) {
-                      final detail = snapshot.error is ApiException
-                          ? (snapshot.error as ApiException).message
-                          : 'Please try again.';
+                      final detail =
+                          snapshot.error is ApiException
+                              ? (snapshot.error as ApiException).message
+                              : 'Please try again.';
                       return Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -112,8 +116,7 @@ class PastOrdersState extends State<PastOrders> {
                       );
                     }
 
-                    final all =
-                        snapshot.data ?? const <Map<String, dynamic>>[];
+                    final all = snapshot.data ?? const <Map<String, dynamic>>[];
                     if (all.isEmpty) {
                       return const Center(
                         child: Text(
@@ -123,18 +126,24 @@ class PastOrdersState extends State<PastOrders> {
                       );
                     }
 
-                    final active = all.where((b) {
-                      final s = (b['status']?.toString() ?? '').toLowerCase();
-                      return s != 'completed' && s != 'cancelled';
-                    }).toList();
-                    final completed = all.where((b) {
-                      return (b['status']?.toString() ?? '').toLowerCase() ==
-                          'completed';
-                    }).toList();
-                    final cancelled = all.where((b) {
-                      return (b['status']?.toString() ?? '').toLowerCase() ==
-                          'cancelled';
-                    }).toList();
+                    final active =
+                        all.where((b) {
+                          final s =
+                              (b['status']?.toString() ?? '').toLowerCase();
+                          return s != 'completed' && s != 'cancelled';
+                        }).toList();
+                    final completed =
+                        all.where((b) {
+                          return (b['status']?.toString() ?? '')
+                                  .toLowerCase() ==
+                              'completed';
+                        }).toList();
+                    final cancelled =
+                        all.where((b) {
+                          return (b['status']?.toString() ?? '')
+                                  .toLowerCase() ==
+                              'cancelled';
+                        }).toList();
 
                     return RefreshIndicator(
                       onRefresh: _reload,
@@ -199,14 +208,24 @@ class PastOrdersState extends State<PastOrders> {
   }
 
   Widget _buildBookingCard(Map<String, dynamic> b, String group) {
+    final loc = AppLocalizations.of(context);
+    final language = loc.language;
     final id = b['id']?.toString() ?? '';
     final lawyerId = b['lawyerId']?.toString() ?? '';
     final lawyerName = (b['lawyerName']?.toString() ?? '').trim();
     final date = b['date']?.toString() ?? '';
     final time = b['time']?.toString() ?? '';
-    final hours = b['hours']?.toString() ?? '1';
+    final hoursNum = (b['hours'] as num?)?.toInt() ?? 1;
+    final hoursStr = loc.hoursCount(hoursNum);
     final price = b['totalPrice']?.toString() ?? '0';
-    final status = b['status']?.toString() ?? group;
+    final formattedPrice = CurrencyFormatter.format(price, language: language);
+    final rawStatus = b['status']?.toString() ?? group;
+    final status = loc.localizeStatus(rawStatus);
+    final dateTime = AppTimeFormatter.formatDateAndTime(
+      date,
+      time,
+      language: language,
+    );
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -226,11 +245,12 @@ class PastOrdersState extends State<PastOrders> {
                     width: 80,
                     height: 80,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const Icon(
-                      Icons.person,
-                      size: 48,
-                      color: AppColors.text3Color,
-                    ),
+                    errorBuilder:
+                        (_, __, ___) => const Icon(
+                          Icons.person,
+                          size: 48,
+                          color: AppColors.text3Color,
+                        ),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -238,10 +258,13 @@ class PastOrdersState extends State<PastOrders> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text1(
-                          text1: lawyerName.isEmpty ? 'Lawyer' : lawyerName,
+                          text1:
+                              lawyerName.isEmpty
+                                  ? loc.t('Lawyer', 'المحامي')
+                                  : lawyerName,
                         ),
-                        Text2(text2: '$date • $time (${hours}h) • $status'),
-                        Text1(text1: '\$$price'),
+                        Text2(text2: '$dateTime ($hoursStr) • $status'),
+                        Text1(text1: formattedPrice),
                       ],
                     ),
                   ),
@@ -253,14 +276,17 @@ class PastOrdersState extends State<PastOrders> {
                   children: [
                     if (group == 'Active') ...[
                       Flexible(
-                        child: _cancellingId == id
-                            ? const Center(child: CircularProgressIndicator())
-                            : CustomOutlinedButton(
-                                text: 'Cancel Booking',
-                                onTap: () {
-                                  if (id.isNotEmpty) _cancelBooking(id);
-                                },
-                              ),
+                        child:
+                            _cancellingId == id
+                                ? const Center(
+                                  child: CircularProgressIndicator(),
+                                )
+                                : CustomOutlinedButton(
+                                  text: loc.t('Cancel Booking', 'إلغاء الحجز'),
+                                  onTap: () {
+                                    if (id.isNotEmpty) _cancelBooking(id);
+                                  },
+                                ),
                       ),
                     ] else if (group == 'Completed') ...[
                       Flexible(
@@ -270,12 +296,15 @@ class PastOrdersState extends State<PastOrders> {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (_) => WriteReviewScreen(
-                                  initialLawyerId:
-                                      lawyerId.isEmpty ? null : lawyerId,
-                                  initialLawyerName:
-                                      lawyerName.isEmpty ? null : lawyerName,
-                                ),
+                                builder:
+                                    (_) => WriteReviewScreen(
+                                      initialLawyerId:
+                                          lawyerId.isEmpty ? null : lawyerId,
+                                      initialLawyerName:
+                                          lawyerName.isEmpty
+                                              ? null
+                                              : lawyerName,
+                                    ),
                               ),
                             );
                           },
@@ -289,12 +318,15 @@ class PastOrdersState extends State<PastOrders> {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (_) =>
-                                    AvailabilityCalendarScheduleScreen(
-                                  lawyerId: lawyerId.isEmpty ? null : lawyerId,
-                                  lawyerName:
-                                      lawyerName.isEmpty ? null : lawyerName,
-                                ),
+                                builder:
+                                    (_) => AvailabilityCalendarScheduleScreen(
+                                      lawyerId:
+                                          lawyerId.isEmpty ? null : lawyerId,
+                                      lawyerName:
+                                          lawyerName.isEmpty
+                                              ? null
+                                              : lawyerName,
+                                    ),
                               ),
                             );
                           },
@@ -308,12 +340,15 @@ class PastOrdersState extends State<PastOrders> {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (_) =>
-                                    AvailabilityCalendarScheduleScreen(
-                                  lawyerId: lawyerId.isEmpty ? null : lawyerId,
-                                  lawyerName:
-                                      lawyerName.isEmpty ? null : lawyerName,
-                                ),
+                                builder:
+                                    (_) => AvailabilityCalendarScheduleScreen(
+                                      lawyerId:
+                                          lawyerId.isEmpty ? null : lawyerId,
+                                      lawyerName:
+                                          lawyerName.isEmpty
+                                              ? null
+                                              : lawyerName,
+                                    ),
                               ),
                             );
                           },

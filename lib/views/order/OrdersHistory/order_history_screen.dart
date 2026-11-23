@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../../../constants/colors.dart';
 import '../../../services/api_client.dart';
 import '../../../state/session_scope.dart';
+import '../../../utils/app_localizations.dart';
+import '../../../utils/currency_formatter.dart';
+import '../../../utils/date_time_formatter.dart';
 import '../../../widgets/customapp_bar.dart';
 import 'active_orders.dart';
 import 'cancelled_orders.dart';
@@ -43,14 +46,15 @@ class _OrdersHistoryState extends State<OrdersHistory> {
   }
 
   Future<void> _open(Widget screen) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => screen),
-    );
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute<void>(builder: (_) => screen));
     if (mounted) _reload();
   }
 
   @override
   Widget build(BuildContext context) {
+    final loc = AppLocalizations.of(context);
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -58,7 +62,7 @@ class _OrdersHistoryState extends State<OrdersHistory> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const CustomAppBar(text: 'My Bookings', text1: ''),
+              CustomAppBar(text: loc.myBookings, text1: ''),
               const SizedBox(height: 12),
               Expanded(
                 child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -71,10 +75,17 @@ class _OrdersHistoryState extends State<OrdersHistory> {
                       final error = snapshot.error;
                       return _HistoryMessage(
                         icon: Icons.error_outline,
-                        title: 'Could not load bookings',
-                        detail: error is ApiException
-                            ? error.message
-                            : 'Please try again.',
+                        title: loc.t(
+                          'Could not load bookings',
+                          'تعذّر تحميل الحجوزات',
+                        ),
+                        detail:
+                            error is ApiException
+                                ? error.message
+                                : loc.t(
+                                  'Please try again.',
+                                  'يُرجى المحاولة مرة أخرى.',
+                                ),
                         onRetry: _reload,
                       );
                     }
@@ -92,30 +103,35 @@ class _OrdersHistoryState extends State<OrdersHistory> {
                         padding: const EdgeInsets.only(bottom: 24),
                         children: [
                           _BookingSection(
-                            title: 'Active Bookings',
+                            title: loc.activeBookings,
                             count: active.length,
                             onSeeAll: () => _open(const ActiveOrders()),
                             bookings: active.take(3).toList(),
                           ),
                           _BookingSection(
-                            title: 'Completed Bookings',
+                            title: loc.completedBookings,
                             count: completed.length,
                             onSeeAll: () => _open(const CompletedOrders()),
                             bookings: completed.take(3).toList(),
                           ),
                           _BookingSection(
-                            title: 'Cancelled Bookings',
+                            title: loc.cancelledBookings,
                             count: cancelled.length,
                             onSeeAll: () => _open(const CancelledOrders()),
                             bookings: cancelled.take(3).toList(),
                           ),
                           if (bookings.isEmpty)
-                            const Padding(
-                              padding: EdgeInsets.only(top: 8),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
                               child: Text(
-                                'Your appointments will appear here after you book a lawyer.',
+                                loc.t(
+                                  'Your appointments will appear here after you book a lawyer.',
+                                  'ستظهر مواعيدك هنا بعد حجز محامي.',
+                                ),
                                 textAlign: TextAlign.center,
-                                style: TextStyle(color: AppColors.text2Color),
+                                style: const TextStyle(
+                                  color: AppColors.text2Color,
+                                ),
                               ),
                             ),
                         ],
@@ -158,6 +174,7 @@ class _BookingSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final loc = AppLocalizations.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -175,15 +192,20 @@ class _BookingSection extends StatelessWidget {
                   ),
                 ),
               ),
-              TextButton(onPressed: onSeeAll, child: const Text('See all')),
+              TextButton(onPressed: onSeeAll, child: Text(loc.seeAll)),
             ],
           ),
         ),
         if (bookings.isEmpty)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(4, 4, 4, 10),
-            child: Text('No bookings in this section.',
-                style: TextStyle(color: AppColors.text2Color)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+            child: Text(
+              loc.t(
+                'No bookings in this section.',
+                'لا تتوفر حجوزات في هذا القسم.',
+              ),
+              style: const TextStyle(color: AppColors.text2Color),
+            ),
           )
         else
           ...bookings.map((booking) => _BookingPreview(booking: booking)),
@@ -199,12 +221,25 @@ class _BookingPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final loc = AppLocalizations.of(context);
+    final language = loc.language;
+
     final name = _text(booking['lawyerName']);
     final date = _text(booking['date']);
     final time = _text(booking['time']);
-    final status = _text(booking['status']);
+    final rawStatus = _text(booking['status']);
+    final status = loc.localizeStatus(rawStatus);
     final amount = _text(booking['totalPrice']);
-    final schedule = [date, time].where((value) => value.isNotEmpty).join(' • ');
+    final formattedPrice =
+        amount.isEmpty
+            ? ''
+            : CurrencyFormatter.format(amount, language: language);
+    final schedule = AppTimeFormatter.formatDateAndTime(
+      date,
+      time,
+      language: language,
+    );
+
     return Card(
       margin: const EdgeInsets.only(bottom: 7),
       color: Colors.white,
@@ -213,12 +248,14 @@ class _BookingPreview extends StatelessWidget {
           backgroundColor: AppColors.bgColor,
           child: Icon(Icons.person_outline, color: AppColors.buttonColor),
         ),
-        title: Text(name.isEmpty ? 'Lawyer' : name),
-        subtitle: Text([
-          if (schedule.isNotEmpty) schedule,
-          if (status.isNotEmpty) status,
-        ].join(' • ')),
-        trailing: amount.isEmpty ? null : Text('\$$amount'),
+        title: Text(name.isEmpty ? loc.t('Lawyer', 'المحامي') : name),
+        subtitle: Text(
+          [
+            if (schedule.isNotEmpty) schedule,
+            if (status.isNotEmpty) status,
+          ].join(' • '),
+        ),
+        trailing: formattedPrice.isEmpty ? null : Text(formattedPrice),
       ),
     );
   }

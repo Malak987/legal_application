@@ -276,7 +276,8 @@ void main() {
                 'bio': 'Senior family law counsel.',
               });
             }
-            if (req.url.path.endsWith('/public_reviews') && req.method == 'GET') {
+            if (req.url.path.endsWith('/public_reviews') &&
+                req.method == 'GET') {
               return jsonOk({'items': <Object>[], 'total': 0});
             }
             if (req.url.path.contains('/availability') && req.method == 'GET') {
@@ -314,10 +315,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(chatRequests, 1);
         expect(find.text('Counsel Karim'), findsOneWidget);
-        expect(
-          find.text('Please bring the signed affidavit.'),
-          findsOneWidget,
-        );
+        expect(find.text('Please bring the signed affidavit.'), findsOneWidget);
       },
     );
 
@@ -374,7 +372,8 @@ void main() {
             ]);
           }
           if (req.url.path.endsWith('/chats') && req.method == 'GET') {
-            final peer = uid == 'uid-1' ? 'Old account peer' : 'New account peer';
+            final peer =
+                uid == 'uid-1' ? 'Old account peer' : 'New account peer';
             return supabaseOk(
               [
                 {
@@ -419,8 +418,9 @@ void main() {
         final gateway = FakeAuthGateway(
           initialUser: const AuthUser(uid: 'uid-1', email: 'a@example.com'),
         );
-        final realtimeEvents =
-            StreamController<ChatRealtimeEvent>.broadcast(sync: true);
+        final realtimeEvents = StreamController<ChatRealtimeEvent>.broadcast(
+          sync: true,
+        );
         addTearDown(realtimeEvents.close);
         final stalePage = Completer<http.Response>();
         final stalePageStarted = Completer<void>();
@@ -486,8 +486,7 @@ void main() {
             }
             if (req.url.path.endsWith('/rpc/rpc_chat_send_message') &&
                 req.method == 'POST') {
-              staleSendBody =
-                  jsonDecode(req.body) as Map<String, dynamic>;
+              staleSendBody = jsonDecode(req.body) as Map<String, dynamic>;
               if (!staleSendStarted.isCompleted) staleSendStarted.complete();
               return staleSend.future;
             }
@@ -987,7 +986,7 @@ void main() {
       );
 
       expect(find.textContaining('Mona Fahmy'), findsOneWidget);
-      expect(find.text('\$500'), findsOneWidget);
+      expect(find.text('500 EGP'), findsOneWidget);
     });
 
     testWidgets('CancelledOrders renders cancelled bookings from the API', (
@@ -1019,7 +1018,7 @@ void main() {
       );
 
       expect(find.textContaining('Ahmed Hassan'), findsOneWidget);
-      expect(find.textContaining('\$250'), findsOneWidget);
+      expect(find.textContaining('250 EGP'), findsOneWidget);
     });
 
     testWidgets(

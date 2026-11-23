@@ -3,6 +3,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 import '../constants/colors.dart';
 import '../models/product_model.dart';
+import '../utils/currency_formatter.dart';
 import '../views/home/details.dart';
 
 class ProductCard extends StatefulWidget {
@@ -146,7 +147,10 @@ class _ProductCardState extends State<ProductCard> {
                             ],
                           ),
                           Text(
-                            widget.price,
+                            CurrencyFormatter.formatWithContext(
+                              widget.price,
+                              context,
+                            ),
                             style: const TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.bold,

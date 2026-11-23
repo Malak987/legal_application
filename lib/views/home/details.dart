@@ -6,6 +6,8 @@ import '../../models/product_model.dart';
 import '../../services/api_client.dart';
 import '../../services/chat_realtime.dart';
 import '../../state/session_scope.dart';
+import '../../utils/app_localizations.dart';
+import '../../utils/currency_formatter.dart';
 import '../messages/chatdetailsscreen.dart';
 import '../../widgets/custombtn.dart';
 import '../../widgets/detailstext1.dart';
@@ -21,11 +23,7 @@ class LegalServiceDetailsScreen extends StatefulWidget {
   final Product? lawyer;
   final String? lawyerId;
 
-  const LegalServiceDetailsScreen({
-    super.key,
-    this.lawyer,
-    this.lawyerId,
-  });
+  const LegalServiceDetailsScreen({super.key, this.lawyer, this.lawyerId});
 
   @override
   State<LegalServiceDetailsScreen> createState() =>
@@ -198,7 +196,8 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
   /// The server resolves the lawyer's linked account and checks the caller's
   /// role; the client never supplies a user id.
   Future<void> _openChat() async {
-    final lawyerId = (_lawyer?.id ?? widget.lawyer?.id ?? widget.lawyerId ?? '').trim();
+    final lawyerId =
+        (_lawyer?.id ?? widget.lawyer?.id ?? widget.lawyerId ?? '').trim();
     if (lawyerId.isEmpty || _startingChat) return;
     final session = SessionScope.read(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -210,7 +209,9 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
     }
     setState(() => _startingChat = true);
     try {
-      final chat = await session.repository.startChatWithLawyer(lawyerId: lawyerId);
+      final chat = await session.repository.startChatWithLawyer(
+        lawyerId: lawyerId,
+      );
       final chatId = chat['id']?.toString() ?? '';
       if (chatId.isEmpty) {
         throw ApiException.invalidResponse('The conversation was not created.');
@@ -220,12 +221,13 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => ChatDetailsScreen(
-            chatId: chatId,
-            userName: name.isEmpty ? 'Lawyer' : name,
-            realtimeEvents: ChatRealtimeScope.maybeOf(context)?.events,
-            enablePolling: true,
-          ),
+          builder:
+              (_) => ChatDetailsScreen(
+                chatId: chatId,
+                userName: name.isEmpty ? 'Lawyer' : name,
+                realtimeEvents: ChatRealtimeScope.maybeOf(context)?.events,
+                enablePolling: true,
+              ),
         ),
       );
     } on ApiException catch (e) {
@@ -233,7 +235,9 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
     } catch (_) {
       if (mounted) {
         messenger.showSnackBar(
-          const SnackBar(content: Text('Could not open the conversation. Please retry.')),
+          const SnackBar(
+            content: Text('Could not open the conversation. Please retry.'),
+          ),
         );
       }
     } finally {
@@ -245,9 +249,7 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.bgColor,
-      body: SafeArea(
-        child: _buildContent(),
-      ),
+      body: SafeArea(child: _buildContent()),
     );
   }
 
@@ -308,15 +310,20 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
       );
     }
 
-    final name = lawyer.name.isEmpty ? 'Lawyer' : lawyer.name;
-    final specialty = (lawyer.specialty ?? '').trim().isEmpty
-        ? 'Legal Consultation'
-        : lawyer.specialty!.trim();
-    final location = (lawyer.location ?? '').trim().isEmpty
-        ? 'Location not specified'
-        : lawyer.location!.trim();
-    final price =
-        lawyer.price.trim().isEmpty ? 'Contact for pricing' : lawyer.price;
+    final loc = AppLocalizations.of(context);
+    final name = lawyer.name.isEmpty ? loc.t('Lawyer', 'المحامي') : lawyer.name;
+    final specialty =
+        (lawyer.specialty ?? '').trim().isEmpty
+            ? loc.t('Legal Consultation', 'استشارات قانونية')
+            : lawyer.specialty!.trim();
+    final location =
+        (lawyer.location ?? '').trim().isEmpty
+            ? loc.t('Location not specified', 'الموقع غير محدد')
+            : lawyer.location!.trim();
+    final price = CurrencyFormatter.formatWithContext(
+      lawyer.price.trim().isEmpty ? loc.contactForPricing : lawyer.price,
+      context,
+    );
     final rating = lawyer.rating ?? 0.0;
     final experience = (lawyer.experience ?? '').trim();
     final bio = (lawyer.bio ?? '').trim();
@@ -349,21 +356,22 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                 right: 15,
                 child: CircleAvatar(
                   backgroundColor: Colors.white,
-                  child: _togglingFavorite
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : IconButton(
-                          icon: Icon(
-                            isFavorited
-                                ? Icons.favorite
-                                : Icons.favorite_border,
-                            color: Colors.redAccent,
+                  child:
+                      _togglingFavorite
+                          ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                          : IconButton(
+                            icon: Icon(
+                              isFavorited
+                                  ? Icons.favorite
+                                  : Icons.favorite_border,
+                              color: Colors.redAccent,
+                            ),
+                            onPressed: _toggleFavorite,
                           ),
-                          onPressed: _toggleFavorite,
-                        ),
                 ),
               ),
             ],
@@ -398,18 +406,15 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    Text1(
-                      text1: price,
-                      size: 20,
-                      color: AppColors.buttonColor,
-                    ),
+                    Text1(text1: price, size: 20, color: AppColors.buttonColor),
                     const Spacer(),
                     const Icon(Icons.star, color: Colors.amber, size: 20),
                     const SizedBox(width: 4),
                     Text1(
-                      text1: rating > 0
-                          ? '${rating.toStringAsFixed(1)} (${_reviews.length} review${_reviews.length == 1 ? '' : 's'})'
-                          : 'New (${_reviews.length} reviews)',
+                      text1:
+                          rating > 0
+                              ? '${rating.toStringAsFixed(1)} (${loc.reviewCount(_reviews.length)})'
+                              : '${loc.newLawyer} (${loc.reviewCount(_reviews.length)})',
                       size: 15,
                     ),
                   ],
@@ -417,60 +422,82 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                 const SizedBox(height: 14),
                 const Divider(),
                 const SizedBox(height: 10),
-                const Text1(text1: 'About Lawyer', size: 18),
+                Text1(text1: loc.aboutLawyer, size: 18),
                 const SizedBox(height: 6),
                 Text2(
-                  text2: bio.isNotEmpty
-                      ? bio
-                      : '$name specializes in $specialty and provides legal consultation and representation.',
+                  text2:
+                      bio.isNotEmpty
+                          ? bio
+                          : loc.t(
+                            '$name specializes in $specialty and provides legal consultation and representation.',
+                            '$name يتخصص في $specialty ويوفر الاستشارات والتمثيل القانوني.',
+                          ),
                 ),
                 const SizedBox(height: 14),
-                const Text1(text1: 'Details & Availability', size: 18),
+                Text1(text1: loc.detailsAndAvailability, size: 18),
                 const SizedBox(height: 8),
                 if (experience.isNotEmpty)
-                  _buildDetailPoint('Experience: $experience'),
-                _buildDetailPoint('Specialty: $specialty'),
-                _buildDetailPoint('Location: $location'),
+                  _buildDetailPoint(
+                    loc.t('Experience: $experience', 'الخبرة: $experience'),
+                  ),
+                _buildDetailPoint(
+                  loc.t('Specialty: $specialty', 'التخصص: $specialty'),
+                ),
+                _buildDetailPoint(
+                  loc.t('Location: $location', 'الموقع: $location'),
+                ),
                 _buildDetailPoint(
                   _availability.isEmpty
-                      ? 'Availability: Check calendar for open dates'
-                      : 'Availability: ${_availability.length} published date(s) open for booking',
+                      ? loc.t(
+                        'Availability: Check calendar for open dates',
+                        'المواعيد المتاحة: راجع التقويم للأيام المتاحة',
+                      )
+                      : loc.t(
+                        'Availability: ${_availability.length} published date(s) open for booking',
+                        'المواعيد المتاحة: ${_availability.length} أيام منشورة متاحة للحجز',
+                      ),
                 ),
                 const SizedBox(height: 16),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text1(text1: 'Client Reviews', size: 18),
+                    Text1(
+                      text1: loc.t('Client Reviews', 'تقييمات العملاء'),
+                      size: 18,
+                    ),
                     TextButton(
                       onPressed: () async {
                         await Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => ReviewsScreen(
-                              lawyerId: lawyer.id,
-                              lawyerName: name,
-                            ),
+                            builder:
+                                (_) => ReviewsScreen(
+                                  lawyerId: lawyer.id,
+                                  lawyerName: name,
+                                ),
                           ),
                         );
                         if (mounted) _load();
                       },
-                      child: const Text('See All / Write Review'),
+                      child: Text(
+                        loc.t(
+                          'See All / Write Review',
+                          'عرض الكل / كتابة تقييم',
+                        ),
+                      ),
                     ),
                   ],
                 ),
                 if (_reviews.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text2(
-                      text2: 'No reviews yet for this lawyer.',
-                    ),
+                    child: Text2(text2: 'No reviews yet for this lawyer.'),
                   )
                 else
                   ..._reviews.take(3).map((r) {
                     final reviewer =
                         (r['userName']?.toString() ?? 'Client').trim();
-                    final rRating =
-                        (r['rating'] as num?)?.toDouble() ?? 5.0;
+                    final rRating = (r['rating'] as num?)?.toDouble() ?? 5.0;
                     final comment = (r['comment']?.toString() ?? '').trim();
                     return Card(
                       color: Colors.white,
@@ -493,12 +520,13 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                             ),
                           ],
                         ),
-                        subtitle: comment.isEmpty
-                            ? null
-                            : Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Text2(text2: comment),
-                              ),
+                        subtitle:
+                            comment.isEmpty
+                                ? null
+                                : Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text2(text2: comment),
+                                ),
                       ),
                     );
                   }),
@@ -508,30 +536,33 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: _startingChat ? null : _openChat,
-                        icon: _startingChat
-                            ? const SizedBox(
-                                height: 16,
-                                width: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.chat_bubble_outline),
-                        label: const Text('Message lawyer'),
+                        icon:
+                            _startingChat
+                                ? const SizedBox(
+                                  height: 16,
+                                  width: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                                : const Icon(Icons.chat_bubble_outline),
+                        label: Text(loc.t('Message lawyer', 'راسِل المحامي')),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       flex: 2,
                       child: CustomButton(
-                        text: 'Book Appointment',
+                        text: loc.bookAppointment,
                         onTap: () {
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (_) =>
-                                  AvailabilityCalendarScheduleScreen(
-                                lawyerId: lawyer.id,
-                                lawyerName: name,
-                              ),
+                              builder:
+                                  (_) => AvailabilityCalendarScheduleScreen(
+                                    lawyerId: lawyer.id,
+                                    lawyerName: name,
+                                  ),
                             ),
                           );
                         },
@@ -542,12 +573,15 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const ChatScreen()),
-                    ),
+                    onPressed:
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const ChatScreen()),
+                        ),
                     icon: const Icon(Icons.forum_outlined, size: 18),
-                    label: const Text('View all conversations'),
+                    label: Text(
+                      loc.t('View all conversations', 'عرض جميع المحادثات'),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 20),
@@ -587,10 +621,15 @@ class _LawyerBannerImage extends StatelessWidget {
     final fallback = Image.asset(
       'images/lawyer2.png',
       fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => Container(
-        color: AppColors.bgColor,
-        child: const Icon(Icons.person, size: 64, color: AppColors.text3Color),
-      ),
+      errorBuilder:
+          (_, __, ___) => Container(
+            color: AppColors.bgColor,
+            child: const Icon(
+              Icons.person,
+              size: 64,
+              color: AppColors.text3Color,
+            ),
+          ),
     );
     if (path.isEmpty) return fallback;
     if (path.startsWith('http')) {
