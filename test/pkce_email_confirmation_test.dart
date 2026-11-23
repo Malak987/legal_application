@@ -14,7 +14,7 @@ import 'support/fakes.dart';
 // Test-only fixtures. None of these is a real project credential.
 const String _url = 'https://qqfzbecwhewswkyxgebu.supabase.co';
 const String _anonKey = 'public-anon-key';
-const String _redirect = 'https://legal-dashboard-1.web.app/auth/callback';
+const String _redirect = 'legalserviceapp://auth-callback';
 const String _authUid = '00000000-0000-4000-8000-0000000000aa';
 const String _email = 'sara@example.com';
 
@@ -639,9 +639,9 @@ void main() {
           '#access_token=recovery-access&refresh_token=recovery-refresh'
           '&type=recovery&expires_in=3600',
         ).replace(
-          scheme: 'https',
-          host: 'legal-dashboard-1.web.app',
-          path: '/auth/callback',
+          scheme: 'legalserviceapp',
+          host: 'auth-callback',
+          path: '',
         ),
       );
       expect(user?.uid, _authUid);

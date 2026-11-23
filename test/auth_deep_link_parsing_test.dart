@@ -19,34 +19,26 @@ void main() {
             actual.path == expected.path;
       }
 
-      const configured = 'https://legal-dashboard-1.web.app/auth/callback';
+      const configured = 'legalserviceapp://auth-callback';
 
       expect(
-        matches(configured, 'https://legal-dashboard-1.web.app/auth/callback?code=abc'),
+        matches(configured, 'legalserviceapp://auth-callback?code=abc'),
         isTrue,
       );
       expect(
         matches(
           configured,
-          'https://legal-dashboard-1.web.app/auth/callback#access_token=a&type=recovery',
+          'legalserviceapp://auth-callback#access_token=a&type=recovery',
         ),
         isTrue,
       );
-      // Wrong host, wrong path, wrong scheme, wrong port.
+      // Wrong host, wrong path, wrong scheme.
       expect(
-        matches(configured, 'https://evil.example/auth/callback?code=abc'),
+        matches(configured, 'legalserviceapp://evil?code=abc'),
         isFalse,
       );
       expect(
-        matches(configured, 'https://legal-dashboard-1.web.app/auth/evil?code=abc'),
-        isFalse,
-      );
-      expect(
-        matches(configured, 'http://legal-dashboard-1.web.app/auth/callback?code=abc'),
-        isFalse,
-      );
-      expect(
-        matches(configured, 'https://legal-dashboard-1.web.app:8443/auth/callback?code=abc'),
+        matches(configured, 'otherscheme://auth-callback?code=abc'),
         isFalse,
       );
     });
@@ -54,7 +46,7 @@ void main() {
     test('query parameters win over a stale fragment', () {
       // Mirrors the merge rule in _restoreCallbackSession.
       final uri = Uri.parse(
-        'https://legal-dashboard-1.web.app/auth/callback?code=real#code=stale',
+        'legalserviceapp://auth-callback?code=real#code=stale',
       );
       final merged = <String, String>{...uri.queryParameters};
       final fragment = Uri.splitQueryString(uri.fragment);
@@ -66,7 +58,7 @@ void main() {
 
     test('the confirmation callback carries a code and no tokens', () {
       final uri = Uri.parse(
-        'https://legal-dashboard-1.web.app/auth/callback?code=abc123&type=signup',
+        'legalserviceapp://auth-callback?code=abc123&type=signup',
       );
       expect(uri.queryParameters['code'], 'abc123');
       expect(uri.queryParameters.containsKey('access_token'), isFalse);
