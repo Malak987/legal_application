@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -13,39 +15,56 @@ val authCallbackScheme =
 val authCallbackHost =
     providers.gradleProperty("authCallbackHost").orNull?.trim()
         ?.takeIf { it.isNotEmpty() } ?: "unconfigured"
-val authCallbackPath =
-    providers.gradleProperty("authCallbackPath").orNull?.trim()
-        ?.takeIf { it.isNotEmpty() } ?: "/unconfigured"
-
-val isReleaseTask = gradle.startParameter.taskNames.any {
-    it.contains("release", ignoreCase = true)
-}
-if (isReleaseTask) {
-    check(legalAndroidApplicationId != "com.example.legal_app") {
-        "Set -PlegalAndroidApplicationId to the operator-approved Android application ID."
-    }
-    check(authCallbackScheme != "unconfigured" && authCallbackHost != "unconfigured" &&
-        authCallbackPath != "/unconfigured") {
-        "Set -PauthCallbackScheme, -PauthCallbackHost, and -PauthCallbackPath to the approved callback URI components."
-    }
-}
-
 
 // Release signing material. `android/key.properties` is git-ignored and is
 // supplied by the release engineer or by CI secrets; it must never be
-// committed. When it is absent the build still succeeds with the debug key so
-// local `flutter build apk --release` keeps working, but it prints a loud
-// warning because a debug-signed artifact cannot be uploaded to Google Play.
-val keystorePropertiesFile = rootProject.file("key.properties")
-val keystoreProperties = java.util.Properties().apply {
-    if (keystorePropertiesFile.exists()) {
-        keystorePropertiesFile.inputStream().use { load(it) }
+// committed. When it is absent release builds are strictly rejected.
+// Local builds may keep signing secrets outside the project.
+// CI (Codemagic) continues using android/key.properties by default.
+val localSigningPropertiesPath =
+    System.getenv("LEGAL_ANDROID_KEY_PROPERTIES")?.trim()?.takeIf { it.isNotEmpty() }
+val keystorePropertiesFile = localSigningPropertiesPath
+    ?.let { rootProject.file(it) }
+    ?: rootProject.file("key.properties")
+val keystoreProperties = Properties()
+if (keystorePropertiesFile.isFile) {
+    keystoreProperties.load(keystorePropertiesFile.inputStream())
+}
+val hasReleaseSigningConfig = keystorePropertiesFile.isFile
+
+val storeFileVal = keystoreProperties["storeFile"]?.toString()?.trim()
+val storePasswordVal = keystoreProperties["storePassword"]?.toString()
+val keyAliasVal = keystoreProperties["keyAlias"]?.toString()?.trim()
+val keyPasswordVal = keystoreProperties["keyPassword"]?.toString()
+
+gradle.taskGraph.whenReady {
+    val hasReleaseTask = allTasks.any { task ->
+        task.name.contains("release", ignoreCase = true)
+    }
+    if (hasReleaseTask) {
+        check(legalAndroidApplicationId == "com.samaha.legal") {
+            "Release builds require legalAndroidApplicationId to be exactly 'com.samaha.legal' (found: '$legalAndroidApplicationId')."
+        }
+        check(authCallbackScheme != "unconfigured" && authCallbackHost != "unconfigured") {
+            "Set -PauthCallbackScheme and -PauthCallbackHost to the approved callback URI components."
+        }
+        check(keystorePropertiesFile.isFile) {
+            "ERROR: android/key.properties was not found or is not a file. Release builds require release signing configuration."
+        }
+
+        check(!storeFileVal.isNullOrEmpty() && !storePasswordVal.isNullOrBlank() && !keyAliasVal.isNullOrEmpty() && !keyPasswordVal.isNullOrBlank()) {
+            "ERROR: key.properties is missing one or more required properties: storeFile, storePassword, keyAlias, keyPassword."
+        }
+        // storeFileVal is confirmed non-null/non-empty by the check above.
+        val resolvedStoreFile = rootProject.file(storeFileVal!!)
+        check(resolvedStoreFile.isFile) {
+            "ERROR: The keystore file specified in storeFile does not exist or is not a file: $resolvedStoreFile"
+        }
     }
 }
-val hasReleaseSigningConfig = keystorePropertiesFile.exists()
 
 android {
-    namespace = legalAndroidApplicationId
+    namespace = "com.example.legal_app"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -59,7 +78,6 @@ android {
         applicationId = legalAndroidApplicationId
         manifestPlaceholders["authCallbackScheme"] = authCallbackScheme
         manifestPlaceholders["authCallbackHost"] = authCallbackHost
-        manifestPlaceholders["authCallbackPath"] = authCallbackPath
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -75,10 +93,10 @@ android {
     signingConfigs {
         if (hasReleaseSigningConfig) {
             create("release") {
-                storeFile = keystoreProperties["storeFile"]?.let { rootProject.file(it as String) }
-                storePassword = keystoreProperties["storePassword"] as String?
-                keyAlias = keystoreProperties["keyAlias"] as String?
-                keyPassword = keystoreProperties["keyPassword"] as String?
+                storeFile = rootProject.file(storeFileVal ?: "")
+                storePassword = storePasswordVal
+                keyAlias = keyAliasVal
+                keyPassword = keyPasswordVal
             }
         }
     }
@@ -87,21 +105,6 @@ android {
         release {
             if (hasReleaseSigningConfig) {
                 signingConfig = signingConfigs.getByName("release")
-            } else {
-                // Debug keys keep local release builds working, but the output
-                // is NOT publishable: Google Play rejects debug-signed bundles.
-                logger.lifecycle(
-                    "\n" + """
-                    ************************************************************
-                    WARNING: android/key.properties was not found.
-                    This release artifact is signed with the DEBUG key and will
-                    be REJECTED by Google Play. Create a release keystore and
-                    supply key.properties before shipping:
-                      storeFile, storePassword, keyAlias, keyPassword
-                    ************************************************************
-                    """.trimIndent() + "\n"
-                )
-                signingConfig = signingConfigs.getByName("debug")
             }
         }
     }

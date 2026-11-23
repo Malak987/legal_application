@@ -1,1 +1,2 @@
 #include "Generated.xcconfig"
+LEGAL_IOS_BUNDLE_ID = com.example.legalApp

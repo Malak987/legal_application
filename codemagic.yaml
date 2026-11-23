@@ -3,11 +3,17 @@
 # Secrets are referenced by name only and are provisioned in the Codemagic UI
 # as encrypted environment variables. No credential value is stored in Git.
 #
-#   SUPABASE_URL                  https://<project-ref>.supabase.co
+# --- Group: supabase ---
+#   SUPABASE_URL                  https://qqfzbecwhewswkyxgebu.supabase.co
 #   SUPABASE_ANON_KEY             public anon/publishable key (NOT service_role)
 #   SUPABASE_AUTH_REDIRECT_URL    legalserviceapp://auth-callback
-#   LEGAL_ANDROID_APPLICATION_ID  approved Android application id
-#   CM_KEYSTORE / CM_KEYSTORE_PASSWORD / CM_KEY_PASSWORD / CM_KEY_ALIAS
+#
+# --- Group: android_signing ---
+#   LEGAL_ANDROID_APPLICATION_ID  com.samaha.legal  (approved; must match exactly)
+#   CM_KEYSTORE                   base64-encoded release keystore (.jks / .keystore)
+#   CM_KEYSTORE_PASSWORD          keystore password
+#   CM_KEY_ALIAS                  key alias inside the keystore
+#   CM_KEY_PASSWORD               key password
 #
 # `flutter analyze` and `flutter test` run at the start of every build so a
 # broken or untested tree never produces a store artifact.
@@ -115,12 +121,137 @@ workflows:
             exit 1
           fi
           echo "Android release signing verified (storeFile resolves; secrets not printed)."
+      - name: Validate Supabase environment variables
+        script: |
+          set -e
+          python3 -c '
+          import os, sys, json, base64, re
+          from urllib.parse import urlparse
+
+          url = os.environ.get("SUPABASE_URL", "").strip()
+          key = os.environ.get("SUPABASE_ANON_KEY", "").strip()
+          redirect_url = os.environ.get("SUPABASE_AUTH_REDIRECT_URL", "").strip()
+
+          missing = []
+          if not url: missing.append("SUPABASE_URL")
+          if not key: missing.append("SUPABASE_ANON_KEY")
+          if not redirect_url: missing.append("SUPABASE_AUTH_REDIRECT_URL")
+          if missing:
+              print("ERROR: missing required Supabase variable(s): " + ", ".join(missing), file=sys.stderr)
+              sys.exit(1)
+
+          expected_redirect = "legalserviceapp://auth-callback"
+          if redirect_url != expected_redirect:
+              print(f"ERROR: SUPABASE_AUTH_REDIRECT_URL must be exactly {expected_redirect} (got {redirect_url})", file=sys.stderr)
+              sys.exit(1)
+
+          parsed = urlparse(url)
+          if parsed.scheme != "https":
+              print(f"ERROR: SUPABASE_URL scheme must be HTTPS (got {parsed.scheme})", file=sys.stderr)
+              sys.exit(1)
+
+          expected_host = "qqfzbecwhewswkyxgebu.supabase.co"
+          if parsed.hostname != expected_host:
+              print(f"ERROR: SUPABASE_URL hostname must be exactly {expected_host} (got {parsed.hostname})", file=sys.stderr)
+              sys.exit(1)
+
+          if parsed.port is not None and parsed.port != 443:
+              print(f"ERROR: SUPABASE_URL must not specify an unexpected port (got {parsed.port})", file=sys.stderr)
+              sys.exit(1)
+
+          if parsed.username or parsed.password:
+              print("ERROR: SUPABASE_URL must not contain user credentials.", file=sys.stderr)
+              sys.exit(1)
+
+          if parsed.path not in ("", "/"):
+              print(f"ERROR: SUPABASE_URL must not contain an unexpected path (got {parsed.path})", file=sys.stderr)
+              sys.exit(1)
+
+          if parsed.query or parsed.fragment:
+              print("ERROR: SUPABASE_URL must not contain query parameters or fragments.", file=sys.stderr)
+              sys.exit(1)
+
+          if key.startswith("sb_secret_"):
+              print("ERROR: SUPABASE_ANON_KEY contains a secret key (sb_secret_...). Only public anon/publishable keys are allowed in client builds.", file=sys.stderr)
+              sys.exit(1)
+
+          if key.startswith("sb_publishable_"):
+              suffix = key[len("sb_publishable_"):]
+              if not suffix or not re.match(r"^[A-Za-z0-9_-]+$", suffix):
+                  print("ERROR: SUPABASE_ANON_KEY contains an invalid sb_publishable_ key format.", file=sys.stderr)
+                  sys.exit(1)
+          else:
+              parts = key.split(".")
+              if len(parts) != 3 or not all(parts):
+                  print("ERROR: SUPABASE_ANON_KEY must be a valid 3-segment JWT or modern sb_publishable_ key.", file=sys.stderr)
+                  sys.exit(1)
+
+              try:
+                  payload_raw = parts[1]
+                  payload_raw += "=" * ((4 - len(payload_raw) % 4) % 4)
+                  decoded = json.loads(base64.urlsafe_b64decode(payload_raw.encode("utf-8")).decode("utf-8"))
+              except Exception:
+                  print("ERROR: Failed to decode JWT-shaped SUPABASE_ANON_KEY payload.", file=sys.stderr)
+                  sys.exit(1)
+
+              if not isinstance(decoded, dict):
+                  print("ERROR: Decoded JWT payload is not a valid JSON object.", file=sys.stderr)
+                  sys.exit(1)
+
+              role = decoded.get("role")
+              if role == "service_role":
+                  print("ERROR: SUPABASE_ANON_KEY contains a service_role key. Only public anon keys are allowed in client builds.", file=sys.stderr)
+                  sys.exit(1)
+
+              if role != "anon":
+                  print("ERROR: SUPABASE_ANON_KEY role claim must be exactly 'anon'.", file=sys.stderr)
+                  sys.exit(1)
+
+              ref = decoded.get("ref")
+              expected_project = "qqfzbecwhewswkyxgebu"
+              if ref != expected_project:
+                  print(f"ERROR: SUPABASE_ANON_KEY project ref claim must be exactly \"{expected_project}\".", file=sys.stderr)
+                  sys.exit(1)
+
+              allowed_claims = {"role", "ref", "iss", "iat", "exp", "aud", "nbf", "jti"}
+              unexpected_claims = set(decoded.keys()) - allowed_claims
+              if unexpected_claims:
+                  print("ERROR: SUPABASE_ANON_KEY contains unexpected JWT claims.", file=sys.stderr)
+                  sys.exit(1)
+
+              if "iss" in decoded and (not isinstance(decoded["iss"], str) or not decoded["iss"]):
+                  print("ERROR: SUPABASE_ANON_KEY contains a malformed iss claim.", file=sys.stderr)
+                  sys.exit(1)
+
+              if "iat" in decoded and (isinstance(decoded["iat"], bool) or not isinstance(decoded["iat"], (int, float))):
+                  print("ERROR: SUPABASE_ANON_KEY contains a malformed iat claim.", file=sys.stderr)
+                  sys.exit(1)
+
+              if "exp" in decoded and (isinstance(decoded["exp"], bool) or not isinstance(decoded["exp"], (int, float))):
+                  print("ERROR: SUPABASE_ANON_KEY contains a malformed exp claim.", file=sys.stderr)
+                  sys.exit(1)
+
+          print("Supabase build environment validated (secrets masked).")
+          '
       - name: Build AAB (Release)
         script: |
+          set -e
+          if [ -z "$LEGAL_ANDROID_APPLICATION_ID" ] || [ "$LEGAL_ANDROID_APPLICATION_ID" = "com.example.legal_app" ]; then
+            echo "ERROR: LEGAL_ANDROID_APPLICATION_ID is unset, empty, or still the placeholder (com.example.legal_app)."
+            echo "Configure the approved production Android application ID in Codemagic environment variables."
+            exit 1
+          fi
+          if [ "$LEGAL_ANDROID_APPLICATION_ID" != "com.samaha.legal" ]; then
+            echo "ERROR: LEGAL_ANDROID_APPLICATION_ID must be exactly 'com.samaha.legal' (got '$LEGAL_ANDROID_APPLICATION_ID')."
+            echo "This value was approved by the operator and must not be changed without explicit approval."
+            exit 1
+          fi
+          echo "LEGAL_ANDROID_APPLICATION_ID validated: $LEGAL_ANDROID_APPLICATION_ID"
           flutter build appbundle --release \
             --dart-define=SUPABASE_URL=$SUPABASE_URL \
             --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY \
-            --dart-define=SUPABASE_AUTH_REDIRECT_URL=$SUPABASE_AUTH_REDIRECT_URL
+            --dart-define=SUPABASE_AUTH_REDIRECT_URL=$SUPABASE_AUTH_REDIRECT_URL \
+            -PlegalAndroidApplicationId=$LEGAL_ANDROID_APPLICATION_ID
     artifacts:
       - build/app/outputs/bundle/release/*.aab
     triggering:
@@ -144,6 +275,118 @@ workflows:
         script: flutter analyze --fatal-infos
       - name: Test
         script: flutter test
+      - name: Validate Supabase environment variables
+        script: |
+          set -e
+          python3 -c '
+          import os, sys, json, base64, re
+          from urllib.parse import urlparse
+
+          url = os.environ.get("SUPABASE_URL", "").strip()
+          key = os.environ.get("SUPABASE_ANON_KEY", "").strip()
+          redirect_url = os.environ.get("SUPABASE_AUTH_REDIRECT_URL", "").strip()
+
+          missing = []
+          if not url: missing.append("SUPABASE_URL")
+          if not key: missing.append("SUPABASE_ANON_KEY")
+          if not redirect_url: missing.append("SUPABASE_AUTH_REDIRECT_URL")
+          if missing:
+              print("ERROR: missing required Supabase variable(s): " + ", ".join(missing), file=sys.stderr)
+              sys.exit(1)
+
+          expected_redirect = "legalserviceapp://auth-callback"
+          if redirect_url != expected_redirect:
+              print(f"ERROR: SUPABASE_AUTH_REDIRECT_URL must be exactly {expected_redirect} (got {redirect_url})", file=sys.stderr)
+              sys.exit(1)
+
+          parsed = urlparse(url)
+          if parsed.scheme != "https":
+              print(f"ERROR: SUPABASE_URL scheme must be HTTPS (got {parsed.scheme})", file=sys.stderr)
+              sys.exit(1)
+
+          expected_host = "qqfzbecwhewswkyxgebu.supabase.co"
+          if parsed.hostname != expected_host:
+              print(f"ERROR: SUPABASE_URL hostname must be exactly {expected_host} (got {parsed.hostname})", file=sys.stderr)
+              sys.exit(1)
+
+          if parsed.port is not None and parsed.port != 443:
+              print(f"ERROR: SUPABASE_URL must not specify an unexpected port (got {parsed.port})", file=sys.stderr)
+              sys.exit(1)
+
+          if parsed.username or parsed.password:
+              print("ERROR: SUPABASE_URL must not contain user credentials.", file=sys.stderr)
+              sys.exit(1)
+
+          if parsed.path not in ("", "/"):
+              print(f"ERROR: SUPABASE_URL must not contain an unexpected path (got {parsed.path})", file=sys.stderr)
+              sys.exit(1)
+
+          if parsed.query or parsed.fragment:
+              print("ERROR: SUPABASE_URL must not contain query parameters or fragments.", file=sys.stderr)
+              sys.exit(1)
+
+          if key.startswith("sb_secret_"):
+              print("ERROR: SUPABASE_ANON_KEY contains a secret key (sb_secret_...). Only public anon/publishable keys are allowed in client builds.", file=sys.stderr)
+              sys.exit(1)
+
+          if key.startswith("sb_publishable_"):
+              suffix = key[len("sb_publishable_"):]
+              if not suffix or not re.match(r"^[A-Za-z0-9_-]+$", suffix):
+                  print("ERROR: SUPABASE_ANON_KEY contains an invalid sb_publishable_ key format.", file=sys.stderr)
+                  sys.exit(1)
+          else:
+              parts = key.split(".")
+              if len(parts) != 3 or not all(parts):
+                  print("ERROR: SUPABASE_ANON_KEY must be a valid 3-segment JWT or modern sb_publishable_ key.", file=sys.stderr)
+                  sys.exit(1)
+
+              try:
+                  payload_raw = parts[1]
+                  payload_raw += "=" * ((4 - len(payload_raw) % 4) % 4)
+                  decoded = json.loads(base64.urlsafe_b64decode(payload_raw.encode("utf-8")).decode("utf-8"))
+              except Exception:
+                  print("ERROR: Failed to decode JWT-shaped SUPABASE_ANON_KEY payload.", file=sys.stderr)
+                  sys.exit(1)
+
+              if not isinstance(decoded, dict):
+                  print("ERROR: Decoded JWT payload is not a valid JSON object.", file=sys.stderr)
+                  sys.exit(1)
+
+              role = decoded.get("role")
+              if role == "service_role":
+                  print("ERROR: SUPABASE_ANON_KEY contains a service_role key. Only public anon keys are allowed in client builds.", file=sys.stderr)
+                  sys.exit(1)
+
+              if role != "anon":
+                  print("ERROR: SUPABASE_ANON_KEY role claim must be exactly 'anon'.", file=sys.stderr)
+                  sys.exit(1)
+
+              ref = decoded.get("ref")
+              expected_project = "qqfzbecwhewswkyxgebu"
+              if ref != expected_project:
+                  print(f"ERROR: SUPABASE_ANON_KEY project ref claim must be exactly \"{expected_project}\".", file=sys.stderr)
+                  sys.exit(1)
+
+              allowed_claims = {"role", "ref", "iss", "iat", "exp", "aud", "nbf", "jti"}
+              unexpected_claims = set(decoded.keys()) - allowed_claims
+              if unexpected_claims:
+                  print("ERROR: SUPABASE_ANON_KEY contains unexpected JWT claims.", file=sys.stderr)
+                  sys.exit(1)
+
+              if "iss" in decoded and (not isinstance(decoded["iss"], str) or not decoded["iss"]):
+                  print("ERROR: SUPABASE_ANON_KEY contains a malformed iss claim.", file=sys.stderr)
+                  sys.exit(1)
+
+              if "iat" in decoded and (isinstance(decoded["iat"], bool) or not isinstance(decoded["iat"], (int, float))):
+                  print("ERROR: SUPABASE_ANON_KEY contains a malformed iat claim.", file=sys.stderr)
+                  sys.exit(1)
+
+              if "exp" in decoded and (isinstance(decoded["exp"], bool) or not isinstance(decoded["exp"], (int, float))):
+                  print("ERROR: SUPABASE_ANON_KEY contains a malformed exp claim.", file=sys.stderr)
+                  sys.exit(1)
+
+          print("Supabase build environment validated (secrets masked).")
+          '
       - name: Build IPA (Release)
         script: |
           flutter build ipa --release \

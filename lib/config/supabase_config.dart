@@ -38,9 +38,9 @@ class SupabaseConfig {
     defaultValue: '',
   );
 
-  /// Exact, verified dashboard HTTPS callback used by mobile password
-  /// recovery. Lawyer invitations are activated on the web dashboard and never
-  /// rely on a native callback. No custom callback is guessed or hard-coded.
+  /// Exact, verified custom-scheme callback used by Legal App authentication
+  /// (`legalserviceapp://auth-callback`). Lawyer invitations are activated on
+  /// the web dashboard and never rely on a native callback.
   static const String authRedirectUrl = String.fromEnvironment(
     'SUPABASE_AUTH_REDIRECT_URL',
     defaultValue: '',

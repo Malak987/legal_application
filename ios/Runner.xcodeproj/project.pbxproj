@@ -386,7 +386,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				LEGAL_IOS_BUNDLE_ID = com.example.legalApp;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(LEGAL_IOS_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -569,7 +568,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				LEGAL_IOS_BUNDLE_ID = com.example.legalApp;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(LEGAL_IOS_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -593,7 +591,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				LEGAL_IOS_BUNDLE_ID = com.example.legalApp;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(LEGAL_IOS_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
