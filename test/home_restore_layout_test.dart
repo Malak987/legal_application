@@ -6,7 +6,6 @@ import 'package:legalserviceapp/commonwidgets/product_card.dart';
 import 'package:legalserviceapp/constants/colors.dart';
 import 'package:legalserviceapp/models/product_model.dart';
 import 'package:legalserviceapp/views/home/details.dart';
-import 'package:legalserviceapp/views/samaha/samaha_pages.dart';
 import 'package:legalserviceapp/views/settings/views/notifications.dart';
 import 'package:legalserviceapp/widgets/user_initials_avatar.dart';
 
@@ -267,7 +266,7 @@ void main() {
   }
 
   testWidgets(
-    'restored Home actions preserve menu, notifications and company routes',
+    'Home actions preserve menu, notifications and lawyer detail routes',
     (tester) async {
       final calls = <String>[];
       await pumpHome(
@@ -290,15 +289,19 @@ void main() {
       expect(find.byType(GroceryNotifications), findsOneWidget);
       Navigator.of(tester.element(find.byType(GroceryNotifications))).pop();
       await tester.pumpAndSettle();
-      await reveal(
-        tester,
-        find.byKey(const ValueKey('samaha-company-company_legal')),
-      );
+      // The directory section was intentionally removed from Home; navigate
+      // through the actual lawyer card instead. Separate directory tests cover
+      // Samaha company routes without inventing a Home section.
+      final lawyerCard = find.byKey(const ValueKey('home-lawyer-lawyer-0'));
+      await reveal(tester, lawyerCard);
       await tester.tap(
-        find.byKey(const ValueKey('samaha-company-company_legal')),
+        find.descendant(
+          of: lawyerCard,
+          matching: find.text('Existing Lawyer 0'),
+        ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(SamahaDetailPage), findsOneWidget);
+      expect(find.byType(LegalServiceDetailsScreen), findsOneWidget);
       expect(calls.every((method) => method == 'GET'), isTrue);
       expect(tester.takeException(), isNull);
     },
@@ -351,21 +354,21 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Family law'), findsOneWidget);
-        // Legacy stock path must render the lawyer's own initials, never a
-        // bundled stock photo or arbitrary AssetImage.
+        // The current portrait policy explicitly allows this exact bundled
+        // asset; arbitrary paths still fall back to initials (tested in
+        // lawyer_portrait_safety_test.dart).
         expect(find.byType(PublicInitialsPortrait), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('public-portrait-initials')),
-          findsOneWidget,
+        final portrait = tester.widget<Image>(
+          find.byKey(const ValueKey('public-portrait-bundled-image')),
         );
-        expect(find.text('PN'), findsOneWidget);
-        expect(find.byType(Image), findsNothing);
+        expect((portrait.image as AssetImage).assetName, 'images/lawyer2.png');
         final spokenLabel = tester.getSemantics(find.byType(ProductCard)).label;
         expect('Published name'.allMatches(spokenLabel).length, 1);
         await tester.tap(find.byIcon(Icons.favorite_border));
         await tester.pumpAndSettle();
         expect(favorites, 1);
-        expect(find.byIcon(Icons.favorite), findsOneWidget);
+        // The parent must confirm the backend result before changing state.
+        expect(find.byIcon(Icons.favorite_border), findsOneWidget);
         expect(find.text('Original detail action'), findsNothing);
         await tester.tap(find.text('Published name'));
         await tester.pumpAndSettle();

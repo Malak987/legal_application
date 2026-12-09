@@ -1,0 +1,71 @@
+# Internal TestFlight only. Configure the samaha_apple integration, the
+# samaha_ci variable group, and App Store signing identities in Codemagic.
+# This workflow uploads to App Store Connect but does not submit for beta or
+# App Store review. No automatic triggers: start it manually.
+workflows:
+  ios-internal-testflight:
+    name: Samaha iOS - Internal TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    integrations:
+      app_store_connect: samaha_apple
+    environment:
+      flutter: 3.47.2
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.samaha.legal
+      groups:
+        - samaha_ci
+      vars:
+        SUPABASE_URL: https://qqfzbecwhewswkyxgebu.supabase.co
+        SUPABASE_AUTH_REDIRECT_URL: com.samaha.legal://auth/callback
+    scripts:
+      - name: Validate required settings and dependencies
+        script: |
+          set -eu
+          : "${SUPABASE_ANON_KEY:?Set the public anon/publishable Supabase key in samaha_ci}"
+          : "${DEVELOPMENT_TEAM:?Set your verified Apple Team ID in samaha_ci}"
+          : "${APP_STORE_APPLE_ID:?Set the numeric App Store Connect app Apple ID in samaha_ci}"
+          case "$APP_STORE_APPLE_ID" in *[!0-9]*|'') echo 'App Apple ID must be numeric' >&2; exit 1;; esac
+          flutter pub get --enforce-lockfile
+          dart run tool/supabase_flutter.dart validate
+      - name: Prepare CocoaPods lockfile if missing
+        script: |
+          set -eu
+          # The current repository has no Podfile.lock. The first CI run
+          # resolves pods and exposes the resulting lock as a build artifact.
+          # Commit the reviewed lock for reproducible subsequent builds.
+          if [ ! -f ios/Podfile.lock ]; then
+            echo 'No Podfile.lock in repository: resolving once on this builder.'
+            (cd ios && pod install)
+          fi
+      - name: Choose the next App Store Connect build number
+        script: |
+          set -eu
+          latest=$(app-store-connect get-latest-build-number "$APP_STORE_APPLE_ID" --all-versions --platform IOS)
+          case "$latest" in
+            '') latest=0 ;;
+            *[!0-9]*) echo 'Could not determine a numeric latest Apple build number.' >&2; exit 1 ;;
+          esac
+          number=$((latest + 1))
+          echo "IOS_BUILD_NUMBER=$number" >> "$CM_ENV"
+          echo "Using iOS build number $number; do not run concurrent builds for this app."
+      - name: Validate, archive and export internal TestFlight IPA
+        script: |
+          set -eu
+          mkdir -p "$HOME/samaha_export"
+          bash tool/build_ios_archive.sh \
+            --release-track internal-testflight \
+            --ci-use-profiles \
+            --export-options-plist "$HOME/samaha_export/ExportOptions.plist"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - build/ios/archive/Runner.xcarchive/dSYMs/**/*.dSYM
+      - ios/Podfile.lock
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false

@@ -133,14 +133,14 @@ class SupabaseAuthGateway implements AuthGateway {
          anonKey: supabaseAnonKey,
        ),
        _sessionStore = sessionStore ?? SecureAuthSessionStore(),
-       _authRedirectUrl = authRedirectUrl != null &&
-               authRedirectUrl.trim().isNotEmpty
-           ? authRedirectUrl.trim()
-           : SupabaseConfig.resolveAuthRedirectUrl(
-               isWeb: kIsWeb,
-               isAndroid: !kIsWeb &&
-                   defaultTargetPlatform == TargetPlatform.android,
-             );
+       _authRedirectUrl =
+           authRedirectUrl != null && authRedirectUrl.trim().isNotEmpty
+               ? authRedirectUrl.trim()
+               : SupabaseConfig.resolveAuthRedirectUrl(
+                 isWeb: kIsWeb,
+                 isAndroid:
+                     !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+               );
 
   static const Duration _requestTimeout = Duration(seconds: 20);
   static const Duration _refreshSkew = Duration(seconds: 60);
@@ -327,7 +327,8 @@ class SupabaseAuthGateway implements AuthGateway {
         throw _mapSupabaseError(decoded, response.statusCode);
       }
       final exchangedAccess = (decoded['access_token'] ?? '').toString().trim();
-      final exchangedRefresh = (decoded['refresh_token'] ?? '').toString().trim();
+      final exchangedRefresh =
+          (decoded['refresh_token'] ?? '').toString().trim();
       if (exchangedAccess.isEmpty || exchangedRefresh.isEmpty) {
         throw _invalidCallbackLink(isRecovery: isRecovery);
       }
@@ -435,7 +436,7 @@ class SupabaseAuthGateway implements AuthGateway {
       return AuthException(
         pkceWithoutVerifier
             ? 'This password-reset link must be opened on the device that '
-                  'requested it. Request a new link from this device.'
+                'requested it. Request a new link from this device.'
             : 'This password-reset link is invalid or has expired. Request a new link.',
         code: 'invalid-recovery-link',
       );
@@ -443,12 +444,13 @@ class SupabaseAuthGateway implements AuthGateway {
     return AuthException(
       pkceWithoutVerifier
           ? 'This confirmation link must be opened on the device that '
-                'requested it, or sign in with your email and password.'
+              'requested it, or sign in with your email and password.'
           : 'This confirmation link is invalid or has expired. Request a new '
-                'confirmation or sign in.',
-      code: pkceWithoutVerifier
-          ? 'pkce-verifier-missing'
-          : 'invalid-auth-callback',
+              'confirmation or sign in.',
+      code:
+          pkceWithoutVerifier
+              ? 'pkce-verifier-missing'
+              : 'invalid-auth-callback',
     );
   }
 
@@ -533,7 +535,11 @@ class SupabaseAuthGateway implements AuthGateway {
     if (accessToken.isEmpty || refreshToken.isEmpty) {
       // Supabase is configured to require email confirmation. A user object may
       // be returned, but without a session the app must not enter protected UI.
-      await _clearSession(notify: true);
+      // Do not emit a redundant signed-out event when signup started without
+      // a user. SessionController treats null auth events as superseding the
+      // operation; that used to erase the confirmation-required result.
+      final hadUser = _currentUser != null;
+      await _clearSession(notify: hadUser);
       throw AuthException(
         'Your account was created. Check your email to confirm it, then sign in.',
         code: 'email-confirmation-required',

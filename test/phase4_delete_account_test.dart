@@ -492,6 +492,31 @@ void main() {
       },
     );
 
+    testWidgets('deployed delete response signs out and returns to login', (
+      tester,
+    ) async {
+      final backend = _DeleteBackend(
+        deleteBody: {
+          'deleted': true,
+          'alreadyDeleted': false,
+          'profileDeleted': true,
+          'historyDeleted': true,
+        },
+      );
+      final session = await pumpScreen(tester, backend);
+      await confirmDeletion(tester);
+      await tester.pumpAndSettle();
+      expect(session.status, SessionStatus.signedOut);
+      expect(backend.store.refreshToken, isNull);
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(
+        find.text(
+          'Your account has been deleted and you have been signed out.',
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets(
       'full 4-field purge navigates to Login and shows full-deletion confirmation',
       (tester) async {
@@ -505,7 +530,7 @@ void main() {
         expect(find.byType(LoginScreen), findsOneWidget);
         expect(
           find.text(
-            'Your account and associated app records have been permanently deleted.',
+            'Your account has been deleted and you have been signed out.',
           ),
           findsOneWidget,
         );

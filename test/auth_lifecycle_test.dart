@@ -1317,6 +1317,54 @@ void main() {
     );
 
     test(
+      'session retains confirmation outcome after successful signup without tokens',
+      () async {
+        final client = MockClient(
+          (request) async => http.Response(
+            jsonEncode({
+              'user': {
+                'id': '00000000-0000-4000-8000-000000000099',
+                'email': 'sara@example.com',
+              },
+            }),
+            200,
+          ),
+        );
+        final gateway = SupabaseAuthGateway(
+          client: client,
+          supabaseUrl: 'https://qqfzbecwhewswkyxgebu.supabase.co',
+          supabaseAnonKey: 'public-anon-key',
+          authRedirectUrl: 'https://legal.example/auth/callback',
+          allowClientSignup: true,
+          sessionStore: MemoryAuthSessionStore(),
+        );
+        final api = ApiClient(
+          client: client,
+          idTokenProvider: () => gateway.getAccessToken(),
+          currentUidProvider: () => gateway.currentUser?.uid,
+          supabaseUrl: 'https://qqfzbecwhewswkyxgebu.supabase.co',
+          supabaseAnonKey: 'public-anon-key',
+        );
+        final session = SessionController(
+          auth: AuthService(gateway: gateway, api: api),
+        );
+        session.start();
+        await settle();
+        final result = await session.register(
+          name: 'Sara Ali',
+          email: 'sara@example.com',
+          password: 'secret123',
+        );
+        await settle();
+        expect(result, isFalse);
+        expect(session.lastErrorCode, 'email-confirmation-required');
+        expect(session.isBusy, isFalse);
+        expect(session.status, SessionStatus.signedOut);
+        session.dispose();
+      },
+    );
+
+    test(
       'confirmed signup reads the trigger-created profile from PostgREST only',
       () async {
         const authUid = '00000000-0000-4000-8000-000000000099';

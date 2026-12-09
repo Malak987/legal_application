@@ -1,0 +1,519 @@
+diff --git a/admin_panel/lib/screens/lawyers_screen.dart b/admin_panel/lib/screens/lawyers_screen.dart
+index 0d4e9d3..7c5ffc1 100644
+--- a/admin_panel/lib/screens/lawyers_screen.dart
++++ b/admin_panel/lib/screens/lawyers_screen.dart
+@@ -1,4 +1,6 @@
+ import 'dart:async';
++import 'dart:typed_data';
++import 'package:file_picker/file_picker.dart';
+ import 'package:flutter/material.dart';
+ 
+ import '../config/theme.dart';
+@@ -220,6 +222,8 @@ class _LawyerDialogState extends State<LawyerDialog> {
+   bool _isPopular = false;
+   bool _isTop = false;
+   bool _saving = false;
++  Uint8List? _portraitBytes;
++  String? _portraitFilename;
+   bool _categoriesStarted = false;
+   bool _categoryChanged = false;
+   String? _categoryId;
+@@ -283,6 +287,46 @@ class _LawyerDialogState extends State<LawyerDialog> {
+         : value.toString();
+   }
+ 
++  Future<void> _pickPortrait() async {
++    try {
++      final result = await FilePicker.platform.pickFiles(
++        type: FileType.custom,
++        allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
++        withData: true,
++      );
++      if (!mounted || result == null) return;
++      final file = result.files.single;
++      if (file.bytes == null || file.size == 0 || file.size > 2 * 1024 * 1024) {
++        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
++          content: Text('Choose an image no larger than 2 MB.'),
++        ));
++        return;
++      }
++      setState(() { _portraitBytes = file.bytes; _portraitFilename = file.name; });
++    } catch (_) {
++      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
++        content: Text('Could not open the image picker. Please try again.'),
++      ));
++    }
++  }
++
++  String? _previewUrl(String raw) {
++    final value = raw.trim();
++    final uri = Uri.tryParse(value);
++    if (uri != null && uri.scheme == 'https' && uri.host.isNotEmpty &&
++        uri.userInfo.isEmpty && !uri.hasFragment && uri.path.length > 1 &&
++        !RegExp(r'[\s\\]').hasMatch(value) &&
++        !RegExp(r'%2e|%00|%2f|%5c', caseSensitive: false).hasMatch(value) &&
++        !value.split(RegExp(r'[/\?]')).any((part) => part == '.' || part == '..')) {
++      return uri.toString();
++    }
++    if (!RegExp(r'^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9_./-]+$').hasMatch(value) ||
++        value.contains('..') || value.startsWith('images/') ||
++        value.startsWith('assets/') || value.startsWith('legal-documents/')) return null;
++    final base = AuthProvider.of(context).api.config.url;
++    return '$base/storage/v1/object/public/$value';
++  }
++
+   Future<void> _save() async {
+     // rpc_admin_lawyer_save rejects names shorter than 2 characters.
+     if (_name.text.trim().length < 2) {
+@@ -327,18 +371,29 @@ class _LawyerDialogState extends State<LawyerDialog> {
+       return;
+     }
+ 
++    final imageValue = _image.text.trim();
++    if (_portraitBytes == null && imageValue.isNotEmpty &&
++        imageValue != (widget.lawyer?.image ?? '') && _previewUrl(imageValue) == null) {
++      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
++        content: Text('Enter a public HTTPS image URL or a public Storage path.'),
++      ));
++      return;
++    }
+     setState(() => _saving = true);
+     final body = <String, dynamic>{
+       'name': _name.text.trim(),
+       'experience': _experience.text.trim(),
+       'price': _price.text.trim(),
+       'location': _location.text.trim(),
+-      'image': _image.text.trim(),
+       'bio': _bio.text.trim(),
+       'rating': _rating,
+       'isPopular': _isPopular,
+       'isTop': _isTop,
+     };
++    // An untouched image must not overwrite a newer change made by another admin.
++    if (widget.lawyer == null || imageValue != widget.lawyer!.image) {
++      body['image'] = imageValue;
++    }
+     // Keep the category relation unchanged unless selected on this form; the
+     // backend derives the legacy specialty label from the category name.
+     if (widget.lawyer == null || _categoryChanged) {
+@@ -351,6 +406,16 @@ class _LawyerDialogState extends State<LawyerDialog> {
+     if (_linkChanged) body['userId'] = _linkedUserId ?? '';
+     try {
+       final api = AuthProvider.of(context).api;
++      if (_portraitBytes != null) {
++        final uploaded = await api.uploadLawyerPortrait(_portraitBytes!);
++        // Retain the new key if the subsequent save fails or times out. A retry
++        // reuses it, avoiding duplicate uploads and unsafe cleanup after an
++        // ambiguous save outcome.
++        _image.text = uploaded;
++        _portraitBytes = null;
++        _portraitFilename = null;
++        body['image'] = uploaded;
++      }
+       if (widget.lawyer == null) {
+         await api.post('lawyers', body: body);
+       } else {
+@@ -538,11 +603,47 @@ class _LawyerDialogState extends State<LawyerDialog> {
+                 ),
+               ),
+               const SizedBox(height: 12),
+-              TextField(
+-                controller: _image,
+-                maxLength: 500,
+-                decoration: const InputDecoration(labelText: 'Image path (optional)'),
+-              ),
++              Builder(builder: (context) {
++                final url = _previewUrl(_image.text);
++                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
++                  const Text('Lawyer photo'),
++                  const SizedBox(height: 8),
++                  ClipRRect(
++                    borderRadius: BorderRadius.circular(8),
++                    child: _portraitBytes != null
++                        ? Image.memory(_portraitBytes!, width: 100, height: 120, fit: BoxFit.cover,
++                            errorBuilder: (_, _, _) => const SizedBox(width: 100, height: 120, child: Icon(Icons.broken_image)))
++                        : url != null
++                            ? Image.network(url, width: 100, height: 120, fit: BoxFit.cover,
++                                errorBuilder: (_, _, _) => const SizedBox(width: 100, height: 120, child: Icon(Icons.broken_image)))
++                            : const SizedBox(width: 100, height: 120, child: Icon(Icons.person_outline, size: 60)),
++                  ),
++                  Wrap(spacing: 8, children: [
++                    OutlinedButton.icon(
++                      onPressed: _saving ? null : _pickPortrait,
++                      icon: const Icon(Icons.upload_file),
++                      label: const Text('Choose photo'),
++                    ),
++                    TextButton(
++                      onPressed: _saving ? null : () => setState(() {
++                        _portraitBytes = null; _portraitFilename = null; _image.clear();
++                      }),
++                      child: const Text('Remove photo'),
++                    ),
++                  ]),
++                  if (_portraitFilename != null) Text(_portraitFilename!),
++                  const Text('JPEG, PNG or WebP, up to 2 MB. The photo is public.'),
++                  TextField(
++                    controller: _image,
++                    enabled: !_saving,
++                    maxLength: 500,
++                    onChanged: (_) => setState(() { _portraitBytes = null; _portraitFilename = null; }),
++                    decoration: const InputDecoration(
++                      labelText: 'Or enter a public HTTPS image URL / Storage path',
++                    ),
++                  ),
++                ]);
++              }),
+               const SizedBox(height: 12),
+               Row(
+                 children: [
+@@ -579,7 +680,7 @@ class _LawyerDialogState extends State<LawyerDialog> {
+       ),
+       actions: [
+         TextButton(
+-          onPressed: () => Navigator.pop(context, false),
++          onPressed: _saving ? null : () => Navigator.pop(context, false),
+           child: const Text('Cancel'),
+         ),
+         ElevatedButton(
+diff --git a/admin_panel/lib/services/api_service.dart b/admin_panel/lib/services/api_service.dart
+index e9a4263..2d660d6 100644
+--- a/admin_panel/lib/services/api_service.dart
++++ b/admin_panel/lib/services/api_service.dart
+@@ -1,6 +1,7 @@
+ import 'dart:async' show TimeoutException;
+ import 'dart:convert';
+ import 'dart:math' show Random;
++import 'dart:typed_data';
+ 
+ import 'package:http/http.dart' as http;
+ 
+@@ -1045,6 +1046,60 @@ class ApiService {
+     return _singleEnvelope(raw);
+   }
+ 
++  /// Upload an immutable public portrait with the caller's admin JWT. Storage
++  /// RLS enforces admin-only writes; no service-role key is used in the app.
++  /// A fresh object name on each upload avoids stale CDN / Flutter image caches.
++  Future<String> uploadLawyerPortrait(Uint8List bytes) async {
++    if (!isConfigured) throw ApiException(config.errorMessage, 503);
++    if (bytes.isEmpty || bytes.length > 2 * 1024 * 1024) {
++      throw ApiException('Choose an image no larger than 2 MB.', 400);
++    }
++    String? type;
++    String? ext;
++    if (bytes.length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) {
++      type = 'image/jpeg'; ext = 'jpg';
++    } else if (bytes.length >= 8 &&
++        bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4e && bytes[3] == 0x47 &&
++        bytes[4] == 0x0d && bytes[5] == 0x0a && bytes[6] == 0x1a && bytes[7] == 0x0a) {
++      type = 'image/png'; ext = 'png';
++    } else if (bytes.length >= 12 &&
++        ascii.decode(bytes.sublist(0, 4), allowInvalid: true) == 'RIFF' &&
++        ascii.decode(bytes.sublist(8, 12), allowInvalid: true) == 'WEBP') {
++      type = 'image/webp'; ext = 'webp';
++    } else {
++      throw ApiException('Choose a PNG, JPEG or WebP image.', 400);
++    }
++    final name = List<String>.generate(
++      32, (_) => _slugRandom.nextInt(16).toRadixString(16),
++    ).join();
++    final path = 'portraits/$name.$ext';
++    final uri = Uri.parse('$_supabaseUrl/storage/v1/object/lawyer-portraits/$path');
++    for (var attempt = 0; attempt < 2; attempt++) {
++      final jwt = await _freshToken(force: attempt == 1);
++      if (jwt == null || jwt.isEmpty) {
++        throw ApiException('Your session has expired. Please sign in again.', 401);
++      }
++      final http.Response response;
++      try {
++        response = await _client.post(uri, headers: {
++          'apikey': _supabaseAnonKey,
++          'Authorization': 'Bearer $jwt',
++          'Content-Type': type,
++          'x-upsert': 'false',
++          'Cache-Control': 'max-age=31536000',
++        }, body: bytes).timeout(_requestTimeout);
++      } on TimeoutException {
++        throw ApiException('Image upload timed out. Please try again.', 0);
++      } catch (_) {
++        throw ApiException('Could not upload the image. Check your connection.', 0);
++      }
++      if (response.statusCode == 401 && attempt == 0) continue;
++      _decode(response);
++      return 'lawyer-portraits/$path';
++    }
++    throw ApiException('Your session has expired. Please sign in again.', 401);
++  }
++
+   Future<Map<String, dynamic>> _saveLawyer(
+     String? id,
+     Map<String, dynamic> values,
+diff --git a/admin_panel/pubspec.lock b/admin_panel/pubspec.lock
+index 265e879..1ecacea 100644
+--- a/admin_panel/pubspec.lock
++++ b/admin_panel/pubspec.lock
+@@ -81,6 +81,14 @@ packages:
+       url: "https://pub.dev"
+     source: hosted
+     version: "1.19.1"
++  cross_file:
++    dependency: transitive
++    description:
++      name: cross_file
++      sha256: f141ea4f277af142a0356955707f6556f37b03947d39d55585981a06ca437bd6
++      url: "https://pub.dev"
++    source: hosted
++    version: "0.3.5+5"
+   crypto:
+     dependency: transitive
+     description:
+@@ -97,6 +105,14 @@ packages:
+       url: "https://pub.dev"
+     source: hosted
+     version: "1.0.9"
++  dbus:
++    dependency: transitive
++    description:
++      name: dbus
++      sha256: a48d5da28e89bd02196e80d81ed8d7954923d00a0f4a68cc20b575038f023383
++      url: "https://pub.dev"
++    source: hosted
++    version: "0.7.15"
+   equatable:
+     dependency: transitive
+     description:
+@@ -129,6 +145,14 @@ packages:
+       url: "https://pub.dev"
+     source: hosted
+     version: "7.0.1"
++  file_picker:
++    dependency: "direct main"
++    description:
++      name: file_picker
++      sha256: "57d9a1dd5063f85fa3107fb42d1faffda52fdc948cefd5fe5ea85267a5fc7343"
++      url: "https://pub.dev"
++    source: hosted
++    version: "10.3.10"
+   fl_chart:
+     dependency: "direct main"
+     description:
+@@ -158,6 +182,14 @@ packages:
+       url: "https://pub.dev"
+     source: hosted
+     version: "6.0.0"
++  flutter_plugin_android_lifecycle:
++    dependency: transitive
++    description:
++      name: flutter_plugin_android_lifecycle
++      sha256: "3854fe5e3bff0b113c658f260b90c95dea17c92db0f2addeac2e343dd9969785"
++      url: "https://pub.dev"
++    source: hosted
++    version: "2.0.35"
+   flutter_secure_storage:
+     dependency: "direct main"
+     description:
+@@ -344,6 +376,14 @@ packages:
+       url: "https://pub.dev"
+     source: hosted
+     version: "6.1.0"
++  listen:
++    dependency: transitive
++    description:
++      name: listen
++      sha256: "47501a08016a43fcad79252439d723f50f14f88fa7bfd8a177e0a417e5c9e1f2"
++      url: "https://pub.dev"
++    source: hosted
++    version: "1.0.1"
+   logging:
+     dependency: transitive
+     description:
+@@ -372,10 +412,10 @@ packages:
+     dependency: transitive
+     description:
+       name: meta
+-      sha256: c82594181e3312f3d0695fc95aaaf7758d75b8d4ae2bbecf223b9fd5109a059d
++      sha256: "307249ce4ff29d58a18e97f6345f539382eb9c9c29ecda628900f31de0443dd9"
+       url: "https://pub.dev"
+     source: hosted
+-    version: "1.18.3"
++    version: "1.19.0"
+   nested:
+     dependency: transitive
+     description:
+@@ -456,6 +496,14 @@ packages:
+       url: "https://pub.dev"
+     source: hosted
+     version: "2.3.0"
++  petitparser:
++    dependency: transitive
++    description:
++      name: petitparser
++      sha256: e26319313eacfffd9bd6050936e8f737348774320a1413df686c5568abfa14f8
++      url: "https://pub.dev"
++    source: hosted
++    version: "7.3.0"
+   platform:
+     dependency: transitive
+     description:
+@@ -609,10 +657,10 @@ packages:
+     dependency: transitive
+     description:
+       name: test_api
+-      sha256: "2a122cbe059f8b610d3a5415f42e255b6c17b1f21eee1d960f31080237fb4f11"
++      sha256: "0a10344e901e5b2e63819567951cb6a06673ed6b84f40462188ff5a0c41f371f"
+       url: "https://pub.dev"
+     source: hosted
+-    version: "0.7.12"
++    version: "0.7.14"
+   typed_data:
+     dependency: transitive
+     description:
+@@ -625,10 +673,10 @@ packages:
+     dependency: transitive
+     description:
+       name: vector_math
+-      sha256: "1d774bbdf6b72a0b12122fc1560c9c2d2a67db5a4a4cc2bd8a5c990ab20e3188"
++      sha256: fa49e1674cb84acb900141714e6c6e1f9ae099827c24d141430ff6819db4e1bc
+       url: "https://pub.dev"
+     source: hosted
+-    version: "2.4.0"
++    version: "2.4.4"
+   vm_service:
+     dependency: transitive
+     description:
+@@ -661,6 +709,14 @@ packages:
+       url: "https://pub.dev"
+     source: hosted
+     version: "1.1.0"
++  xml:
++    dependency: transitive
++    description:
++      name: xml
++      sha256: e50aca797a31e0cc84de6fad87088c28adc6ea9f0cc41528c4218024e2253f59
++      url: "https://pub.dev"
++    source: hosted
++    version: "7.2.0"
+   yaml:
+     dependency: transitive
+     description:
+@@ -670,5 +726,5 @@ packages:
+     source: hosted
+     version: "3.1.4"
+ sdks:
+-  dart: ">=3.13.0 <4.0.0"
++  dart: ">=3.14.0 <4.0.0"
+   flutter: ">=3.44.0"
+diff --git a/admin_panel/pubspec.yaml b/admin_panel/pubspec.yaml
+index 40340fd..58c4256 100644
+--- a/admin_panel/pubspec.yaml
++++ b/admin_panel/pubspec.yaml
+@@ -42,6 +42,7 @@ dependencies:
+   # --- State management & networking ---
+   provider: ^6.1.2
+   http: ^1.2.2
++  file_picker: ^10.3.10
+   shared_preferences: ^2.3.3
+ 
+   # --- UI helpers ---
+diff --git a/admin_panel/test/fakes.dart b/admin_panel/test/fakes.dart
+index 59b4ed5..841398b 100644
+--- a/admin_panel/test/fakes.dart
++++ b/admin_panel/test/fakes.dart
+@@ -6,6 +6,7 @@
+ // no additional test packages are required.
+ 
+ import 'dart:async';
++import 'dart:typed_data';
+ 
+ import 'package:legal_admin/config/supabase_config.dart';
+ import 'package:legal_admin/services/api_service.dart';
+@@ -134,6 +135,10 @@ class FakeApiService implements ApiService {
+   @override
+   Future<String?> Function()? forceRefreshTokenProvider;
+ 
++  @override
++  Future<String> uploadLawyerPortrait(Uint8List bytes) async =>
++      'lawyer-portraits/portraits/test.png';
++
+   @override
+   bool get isConfigured => true;
+ 
+diff --git a/admin_panel/test/lawyer_portrait_upload_test.dart b/admin_panel/test/lawyer_portrait_upload_test.dart
+new file mode 100644
+index 0000000..c3e4596
+--- /dev/null
++++ b/admin_panel/test/lawyer_portrait_upload_test.dart
+@@ -0,0 +1,50 @@
++import 'dart:typed_data';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:http/http.dart' as http;
++import 'package:http/testing.dart';
++import 'package:legal_admin/services/api_service.dart';
++
++void main() {
++  final png = Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10, 1, 2]);
++  ApiService service(Future<http.Response> Function(http.Request) handler,
++      {Future<String?> Function()? refresh}) => ApiService(
++        client: MockClient(handler), tokenProvider: () async => 'admin-token',
++        forceRefreshTokenProvider: refresh,
++        supabaseUrl: 'https://example.supabase.co', supabaseAnonKey: 'test-anon-key',
++      );
++  test('uploads bytes with admin session and a unique public key', () async {
++    final requests = <http.Request>[];
++    final api = service((request) async { requests.add(request); return http.Response('{"Key":"ok"}', 200); });
++    final first = await api.uploadLawyerPortrait(png);
++    final second = await api.uploadLawyerPortrait(png);
++    expect(first, matches(RegExp(r'^lawyer-portraits/portraits/[0-9a-f]{32}\.png$')));
++    expect(second, isNot(first));
++    expect(requests.first.url.path, '/storage/v1/object/$first');
++    expect(requests.first.headers['Authorization'], 'Bearer admin-token');
++    expect(requests.first.headers['Content-Type'], 'image/png');
++    expect(requests.first.headers['x-upsert'], 'false');
++    expect(requests.first.bodyBytes, png);
++  });
++  test('rejects invalid and oversized data without network requests', () async {
++    var calls = 0;
++    final api = service((_) async { calls++; return http.Response('{}', 200); });
++    await expectLater(api.uploadLawyerPortrait(Uint8List.fromList([1, 2, 3])), throwsA(isA<ApiException>()));
++    await expectLater(api.uploadLawyerPortrait(Uint8List(2 * 1024 * 1024 + 1)), throwsA(isA<ApiException>()));
++    expect(calls, 0);
++  });
++  test('retries once with refreshed token after 401', () async {
++    final requests = <http.Request>[];
++    final api = service((request) async {
++      requests.add(request);
++      return requests.length == 1 ? http.Response('{}', 401) : http.Response('{}', 200);
++    }, refresh: () async => 'refreshed');
++    await api.uploadLawyerPortrait(png);
++    expect(requests.length, 2);
++    expect(requests.last.headers['Authorization'], 'Bearer refreshed');
++    expect(requests.first.url, requests.last.url);
++  });
++  test('surfaces rejected uploads instead of claiming success', () async {
++    final api = service((_) async => http.Response('{"message":"forbidden"}', 403));
++    await expectLater(api.uploadLawyerPortrait(png), throwsA(isA<ApiException>()));
++  });
++}
+diff --git a/supabase/migrations/20261209010000_admin_lawyer_portraits.sql b/supabase/migrations/20261209010000_admin_lawyer_portraits.sql
+new file mode 100644
+index 0000000..3d7800e
+--- /dev/null
++++ b/supabase/migrations/20261209010000_admin_lawyer_portraits.sql
+@@ -0,0 +1,17 @@
++-- Public lawyer portraits; only signed-in administrators may upload.
++-- Immutable randomly named objects prevent stale cache after replacement.
++-- Existing directory media and private legal documents are untouched.
++INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
++VALUES ('lawyer-portraits', 'lawyer-portraits', true, 2097152,
++        ARRAY['image/jpeg', 'image/png', 'image/webp'])
++ON CONFLICT (id) DO NOTHING;
++
++CREATE POLICY lawyer_portraits_admin_insert ON storage.objects
++  FOR INSERT TO authenticated
++  WITH CHECK (
++    bucket_id = 'lawyer-portraits'
++    AND name ~ '^portraits/[0-9a-f]{32}[.](jpg|png|webp)$'
++    AND public.is_admin()
++  );
++-- Do not grant UPDATE or DELETE: object URLs are immutable and old objects
++-- may still be referenced by a client or an ambiguously completed save.

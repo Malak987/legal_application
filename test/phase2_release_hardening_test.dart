@@ -120,6 +120,38 @@ void main() {
       await repo.deleteMyAccount();
     });
 
+    test('accepts the deployed self-delete success contract', () async {
+      final repo = AppRepository(
+        testApiClient(
+          userProfile: profileJson(),
+          handler:
+              (_, _) async => jsonOk({
+                'deleted': true,
+                'alreadyDeleted': false,
+                'profileDeleted': true,
+                'historyDeleted': true,
+              }),
+        ),
+      );
+      await repo.deleteMyAccount();
+    });
+
+    test('never accepts contradictory legacy success flags', () async {
+      final repo = AppRepository(
+        testApiClient(
+          userProfile: profileJson(),
+          handler:
+              (_, _) async => jsonOk({
+                'deleted': true,
+                'profileDeleted': true,
+                'historyDeleted': true,
+                'authRevoked': false,
+              }),
+        ),
+      );
+      await expectLater(repo.deleteMyAccount(), throwsA(isA<ApiException>()));
+    });
+
     test(
       'rejects unconfirmed, unrevoked, or retained-profile responses',
       () async {

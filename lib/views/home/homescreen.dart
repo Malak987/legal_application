@@ -11,6 +11,8 @@ import '../../services/api_client.dart';
 import '../../services/app_repository.dart';
 import '../../services/samaha_repository.dart';
 import '../../state/session_scope.dart';
+import '../../state/session_controller.dart';
+import 'details.dart';
 import '../../state/samaha_controller.dart';
 import '../samaha/samaha_widgets.dart';
 import '../samaha/samaha_strings.dart';
@@ -44,6 +46,12 @@ class _HomePageState extends State<HomePage> {
   bool _hasMore = false;
   bool _loadingMore = false;
   bool _loaded = false;
+  late SessionController _session;
+  String? _favoriteUser;
+  final Map<String, String> _favoriteIds = <String, String>{};
+  String? _favoriteBusyId;
+  bool _favoritesLoaded = false;
+  int _favoriteSeq = 0;
 
   @override
   void didChangeDependencies() {
@@ -52,6 +60,10 @@ class _HomePageState extends State<HomePage> {
     // the same validated ApiClient as operational reads (no bundled fallback).
     if (_loaded) return;
     _loaded = true;
+    _session = SessionScope.read(context);
+    _session.addListener(_onSessionChanged);
+    _favoriteUser = _session.isSignedIn ? _session.currentAuthUser?.uid : null;
+    if (_favoriteUser != null) unawaited(_loadFavorites());
     _samaha = SamahaController(
       loader:
           SamahaRepository(
@@ -62,6 +74,123 @@ class _HomePageState extends State<HomePage> {
     unawaited(_samaha.load());
     _load();
     _loadCategories();
+  }
+
+  void _onSessionChanged() {
+    final uid = _session.isSignedIn ? _session.currentAuthUser?.uid : null;
+    if (uid == _favoriteUser) return;
+    _favoriteUser = uid;
+    _favoriteSeq++;
+    if (!mounted) return;
+    setState(() {
+      _favoriteIds.clear();
+      _favoritesLoaded = false;
+      _favoriteBusyId = null;
+    });
+    if (uid != null) unawaited(_loadFavorites());
+  }
+
+  Future<bool> _loadFavorites() async {
+    final uid = _favoriteUser;
+    final seq = ++_favoriteSeq;
+    if (uid == null) return false;
+    try {
+      final repo = _session.repository;
+      final rows = await repo.fetchFavorites(repo.currentUid ?? '');
+      if (!mounted || seq != _favoriteSeq || uid != _favoriteUser) return false;
+      setState(() {
+        _favoriteIds.clear();
+        for (final row in rows) {
+          final lawyerId =
+              (row['lawyerId'] ?? row['lawyer_id'])?.toString() ?? '';
+          final favoriteId = row['id']?.toString() ?? '';
+          if (lawyerId.isNotEmpty && favoriteId.isNotEmpty) {
+            _favoriteIds[lawyerId] = favoriteId;
+          }
+        }
+        _favoritesLoaded = true;
+      });
+      return true;
+    } catch (_) {
+      if (mounted && seq == _favoriteSeq && uid == _favoriteUser) {
+        setState(() => _favoritesLoaded = false);
+      }
+      return false;
+    }
+  }
+
+  Future<void> _toggleFavorite(Product lawyer) async {
+    final id = (lawyer.id ?? '').trim();
+    final uid = _favoriteUser;
+    if (id.isEmpty || _favoriteBusyId != null) return;
+    if (uid == null || !_session.isSignedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _samaha.language == 'ar'
+                ? 'سجّل الدخول لإضافة المحامين للمفضلة.'
+                : 'Please sign in to save favorites.',
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _favoriteBusyId = id);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      // Always verify the latest server state (details/favorites screens can
+      // change it while Home is underneath); never guess after a failed read.
+      final verified = await _loadFavorites();
+      if (!mounted || uid != _favoriteUser) return;
+      if (!verified || !_favoritesLoaded) {
+        throw ApiException('Could not verify favorites. Please try again.', 0);
+      }
+      final existing = _favoriteIds[id];
+      if (existing != null) {
+        await _session.repository.removeFavorite(existing);
+      } else {
+        await _session.repository.addFavorite(id);
+      }
+      if (!mounted || uid != _favoriteUser) return;
+      final refreshed = await _loadFavorites();
+      if (!mounted || uid != _favoriteUser) return;
+      if (!refreshed || !_favoritesLoaded) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Saved, but could not refresh favorites. Pull down to retry.',
+            ),
+          ),
+        );
+      }
+    } on ApiException catch (error) {
+      if (mounted && uid == _favoriteUser) {
+        messenger.showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } catch (_) {
+      if (mounted && uid == _favoriteUser) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Could not update favorites. Please try again.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted && uid == _favoriteUser) {
+        setState(() => _favoriteBusyId = null);
+      }
+    }
+  }
+
+  Future<void> _openLawyer(Product lawyer) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder:
+            (_) =>
+                LegalServiceDetailsScreen(lawyer: lawyer, lawyerId: lawyer.id),
+      ),
+    );
+    if (mounted) await _loadFavorites();
   }
 
   Future<void> _loadCategories() async {
@@ -172,12 +301,21 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
-    if (_loaded) _samaha.dispose();
+    if (_loaded) {
+      _favoriteSeq++;
+      _session.removeListener(_onSessionChanged);
+      _samaha.dispose();
+    }
     super.dispose();
   }
 
   Future<void> _refreshHome() async {
-    await Future.wait([_load(), _loadCategories(), _samaha.refresh()]);
+    await Future.wait([
+      _load(),
+      _loadCategories(),
+      _samaha.refresh(),
+      _loadFavorites(),
+    ]);
   }
 
   @override
@@ -205,7 +343,10 @@ class _HomePageState extends State<HomePage> {
                   final cardWidth = (width - (columns - 1) * 16) / columns;
                   final cardHeight =
                       math.min(520.0, math.max(340.0, cardWidth * .92)) +
-                      math.max(0.0, scale - 1) * 160;
+                      // At high text scales a narrow, two-column card needs
+                      // room for wrapping names, specialty, rate and price.
+                      // Keep the ordinary layout unchanged at scale 1.
+                      math.max(0.0, scale - 1) * 240;
                   return RefreshIndicator(
                     onRefresh: _refreshHome,
                     child: CustomScrollView(
@@ -338,6 +479,15 @@ class _HomePageState extends State<HomePage> {
                                         price: product.price,
                                         lawyer: product,
                                         rating: product.rating,
+                                        isFavorited: _favoriteIds.containsKey(
+                                          product.id,
+                                        ),
+                                        onFavoriteTap:
+                                            _favoriteBusyId != null
+                                                ? null
+                                                : () =>
+                                                    _toggleFavorite(product),
+                                        onTap: () => _openLawyer(product),
                                         language: _samaha.language,
                                       );
                                     }, childCount: products.length),

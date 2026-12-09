@@ -933,13 +933,25 @@ class AppRepository {
       'delete-my-account',
       const <String, dynamic>{'confirm': true},
     );
-    // Live Full Purge contract: sign-in revocation AND profile removal must
-    // both be confirmed. Never accept an anonymized/retained profile as a
-    // completed deletion.
-    if (result['deleted'] != true ||
-        result['authRevoked'] != true ||
-        result['profilePurged'] != true ||
-        result['profileRetained'] != false) {
+    // Support both the deployed account-deletion response and the newer
+    // explicitly verified Full Purge response. Neither path accepts an
+    // explicitly retained profile or contradictory revocation flags.
+    // The currently deployed function returns this older successful contract
+    // after Auth deletion. Its profile/history flags are not an independent
+    // verification of every data row, so the UI only claims account deletion.
+    final legacyDeletionConfirmed =
+        result['deleted'] == true &&
+        result['profileDeleted'] == true &&
+        result['historyDeleted'] == true &&
+        !result.containsKey('authRevoked') &&
+        !result.containsKey('profilePurged') &&
+        !result.containsKey('profileRetained');
+    final verifiedPurge =
+        result['deleted'] == true &&
+        result['authRevoked'] == true &&
+        result['profilePurged'] == true &&
+        result['profileRetained'] == false;
+    if (!legacyDeletionConfirmed && !verifiedPurge) {
       // A 2xx body can still report that sign-in access was revoked while a
       // later verification flag is missing/false. Preserve that fact and any
       // server code so SessionController wipes local credentials instead of
@@ -947,21 +959,22 @@ class AppRepository {
       // real server outcome behind a generic network failure message.
       final authRevoked = result['authRevoked'] == true;
       final rawCode = result['code']?.toString().trim() ?? '';
-      final code = rawCode.isNotEmpty
-          ? rawCode
-          : (authRevoked
-                ? 'PROFILE_PURGE_UNVERIFIED'
-                : 'ACCOUNT_DELETION_UNCONFIRMED');
+      final code =
+          rawCode.isNotEmpty
+              ? rawCode
+              : (authRevoked
+                  ? 'PROFILE_PURGE_UNVERIFIED'
+                  : 'ACCOUNT_DELETION_UNCONFIRMED');
       final serverMessage = result['message']?.toString().trim() ?? '';
       throw ApiException(
         authRevoked
             ? (serverMessage.isNotEmpty
-                  ? serverMessage
-                  : 'Your sign-in access was revoked, but complete profile '
-                        'deletion could not be confirmed.')
+                ? serverMessage
+                : 'Your sign-in access was revoked, but complete profile '
+                    'deletion could not be confirmed.')
             : (serverMessage.isNotEmpty
-                  ? serverMessage
-                  : 'The server did not confirm permanent account deletion.'),
+                ? serverMessage
+                : 'The server did not confirm permanent account deletion.'),
         502,
         kind: ApiErrorKind.invalidResponse,
         code: code,

@@ -41,7 +41,13 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO_ROOT="$(cd "$APP_DIR/.." && pwd)"
+# A standalone checkout keeps legal pages inside the app repository. The older
+# monorepo keeps them beside legal_app/ and admin_panel/.
+if [ ! -d "$APP_DIR/legal_pages" ] && [ -d "$APP_DIR/../admin_panel" ]; then
+  REPO_ROOT="$(cd "$APP_DIR/.." && pwd)"
+else
+  REPO_ROOT="$APP_DIR"
+fi
 cd "$APP_DIR"
 
 PINNED_FLUTTER_VERSION="3.47.2"

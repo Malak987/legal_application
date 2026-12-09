@@ -41,8 +41,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
 
     final session = SessionScope.read(context);
     final accountEmail =
-        (session.profile?.email ?? session.currentAuthUser?.email ?? '')
-            .trim();
+        (session.profile?.email ?? session.currentAuthUser?.email ?? '').trim();
     final navigator = Navigator.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
@@ -91,7 +90,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
           ScaffoldMessenger.of(ctx).showSnackBar(
             const SnackBar(
               content: Text(
-                'Your account and associated app records have been permanently deleted.',
+                'Your account has been deleted and you have been signed out.',
               ),
             ),
           );
@@ -169,7 +168,8 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   @override
   Widget build(BuildContext context) {
     final session = SessionScope.of(context);
-    final email = session.profile?.email ?? session.currentAuthUser?.email ?? '';
+    final email =
+        session.profile?.email ?? session.currentAuthUser?.email ?? '';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF5F6F8),
