@@ -3,9 +3,6 @@ import 'package:flutter/material.dart';
 import '../../../constants/colors.dart';
 import '../../../services/api_client.dart';
 import '../../../state/session_scope.dart';
-import '../../../utils/app_localizations.dart';
-import '../../../utils/currency_formatter.dart';
-import '../../../utils/date_time_formatter.dart';
 import '../../../widgets/customapp_bar.dart';
 
 /// Current bookings loaded from the caller-scoped bookings API.
@@ -37,8 +34,8 @@ class _ActiveOrdersState extends State<ActiveOrders> {
 
   Future<void> _reload() {
     final future = SessionScope.read(context).repository.fetchBookings().then(
-      (rows) => rows.where(_isCurrent).toList(growable: false),
-    );
+          (rows) => rows.where(_isCurrent).toList(growable: false),
+        );
     setState(() {
       _bookings = future;
     });
@@ -59,36 +56,34 @@ class _ActiveOrdersState extends State<ActiveOrders> {
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder:
-          (dialogContext) => AlertDialog(
-            title: const Text('Cancel booking?'),
-            content: const Text('This will cancel the selected appointment.'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Keep booking'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Cancel booking'),
-              ),
-            ],
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cancel booking?'),
+        content: const Text('This will cancel the selected appointment.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep booking'),
           ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Cancel booking'),
+          ),
+        ],
+      ),
     );
     if (confirmed != true || !mounted) return;
 
     setState(() => _cancelling.add(id));
     try {
-      await SessionScope.read(
-        context,
-      ).repository.updateBookingStatus(id, 'Cancelled');
+      await SessionScope.read(context)
+          .repository
+          .updateBookingStatus(id, 'Cancelled');
       if (!mounted) return;
       _showMessage('Booking cancelled.');
       await _reload();
     } catch (error) {
       if (!mounted) return;
-      final message =
-          error is ApiException ? error.message : 'Please try again.';
+      final message = error is ApiException ? error.message : 'Please try again.';
       _showMessage('Could not cancel booking: $message');
     } finally {
       if (mounted) setState(() => _cancelling.remove(id));
@@ -96,14 +91,11 @@ class _ActiveOrdersState extends State<ActiveOrders> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final loc = AppLocalizations.of(context);
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -111,7 +103,7 @@ class _ActiveOrdersState extends State<ActiveOrders> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CustomAppBar(text: loc.activeBookings, text1: ''),
+              const CustomAppBar(text: 'Active Bookings', text1: ''),
               const SizedBox(height: 16),
               Expanded(
                 child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -122,19 +114,12 @@ class _ActiveOrdersState extends State<ActiveOrders> {
                     }
                     if (snapshot.hasError) {
                       final error = snapshot.error;
-                      final detail =
-                          error is ApiException
-                              ? error.message
-                              : loc.t(
-                                'Please try again.',
-                                'يُرجى المحاولة مرة أخرى.',
-                              );
+                      final detail = error is ApiException
+                          ? error.message
+                          : 'Please try again.';
                       return _BookingMessage(
                         icon: Icons.error_outline,
-                        title: loc.t(
-                          'Could not load bookings',
-                          'تعذّر تحميل الحجوزات',
-                        ),
+                        title: 'Could not load bookings',
                         detail: detail,
                         onRetry: _reload,
                       );
@@ -143,13 +128,10 @@ class _ActiveOrdersState extends State<ActiveOrders> {
                     final bookings =
                         snapshot.data ?? const <Map<String, dynamic>>[];
                     if (bookings.isEmpty) {
-                      return _BookingMessage(
+                      return const _BookingMessage(
                         icon: Icons.event_available_outlined,
-                        title: loc.noActiveBookings,
-                        detail: loc.t(
-                          'New and upcoming appointments will appear here.',
-                          'ستظهر المواعيد الجديدة والقادمة هنا.',
-                        ),
+                        title: 'No active bookings',
+                        detail: 'New and upcoming appointments will appear here.',
                       );
                     }
 
@@ -162,8 +144,7 @@ class _ActiveOrdersState extends State<ActiveOrders> {
                         itemBuilder: (context, index) {
                           final booking = bookings[index];
                           final id = _text(booking['id']);
-                          final rawStatus = _text(booking['status']);
-                          final status = loc.localizeStatus(rawStatus);
+                          final status = _text(booking['status']);
                           final isCancelling = _cancelling.contains(id);
                           return Card(
                             color: Colors.white,
@@ -176,36 +157,22 @@ class _ActiveOrdersState extends State<ActiveOrders> {
                                   Row(
                                     children: [
                                       Chip(
-                                        label: Text(
-                                          status.isEmpty
-                                              ? loc.t(
-                                                'Status unknown',
-                                                'الحالة غير معروفة',
-                                              )
-                                              : status,
-                                        ),
+                                        label: Text(status.isEmpty ? 'Status unknown' : status),
                                         visualDensity: VisualDensity.compact,
                                       ),
                                       const Spacer(),
                                       TextButton.icon(
-                                        onPressed:
-                                            isCancelling
-                                                ? null
-                                                : () => _cancel(booking),
-                                        icon:
-                                            isCancelling
-                                                ? const SizedBox(
-                                                  height: 16,
-                                                  width: 16,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                      ),
-                                                )
-                                                : const Icon(
-                                                  Icons.event_busy_outlined,
-                                                ),
-                                        label: Text(loc.cancel),
+                                        onPressed: isCancelling
+                                            ? null
+                                            : () => _cancel(booking),
+                                        icon: isCancelling
+                                            ? const SizedBox(
+                                                height: 16,
+                                                width: 16,
+                                                child: CircularProgressIndicator(strokeWidth: 2),
+                                              )
+                                            : const Icon(Icons.event_busy_outlined),
+                                        label: const Text('Cancel'),
                                       ),
                                     ],
                                   ),
@@ -234,24 +201,12 @@ class _BookingSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final loc = AppLocalizations.of(context);
-    final language = loc.language;
     final lawyerName = _text(booking['lawyerName']);
     final date = _text(booking['date']);
     final time = _text(booking['time']);
-    final dateTime = AppTimeFormatter.formatDateAndTime(
-      date,
-      time,
-      language: language,
-    );
-    final hoursRaw = (booking['hours'] as num?)?.toInt() ?? 1;
-    final hoursStr = loc.hoursCount(hoursRaw);
+    final dateTime = [date, time].where((value) => value.isNotEmpty).join(' • ');
+    final hours = _text(booking['hours']);
     final price = _text(booking['totalPrice']);
-    final formattedPrice =
-        price.isEmpty
-            ? ''
-            : CurrencyFormatter.format(price, language: language);
-
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -265,17 +220,15 @@ class _BookingSummary extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                lawyerName.isEmpty ? loc.t('Lawyer', 'المحامي') : lawyerName,
+                lawyerName.isEmpty ? 'Lawyer' : lawyerName,
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
               if (dateTime.isNotEmpty) Text(dateTime),
-              if (hoursStr.isNotEmpty || formattedPrice.isNotEmpty)
-                Text(
-                  [
-                    if (hoursStr.isNotEmpty) hoursStr,
-                    if (formattedPrice.isNotEmpty) formattedPrice,
-                  ].join(' • '),
-                ),
+              if (hours.isNotEmpty || price.isNotEmpty)
+                Text([
+                  if (hours.isNotEmpty) '${hours}h',
+                  if (price.isNotEmpty) '\$$price',
+                ].join(' • ')),
             ],
           ),
         ),

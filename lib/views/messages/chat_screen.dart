@@ -10,6 +10,7 @@ import '../../state/session_scope.dart';
 import '../../widgets/customapp_bar.dart';
 import '../../widgets/detailstext1.dart';
 import '../../widgets/detailstext2.dart';
+import '../../widgets/user_initials_avatar.dart';
 import 'chatdetailsscreen.dart';
 
 /// Conversation list backed by the caller-authorized Supabase chat query.
@@ -281,7 +282,8 @@ class _ChatScreenState extends State<ChatScreen> {
       isScrollControlled: true,
       builder: (_) => const _LawyerPickerSheet(),
     );
-    if (target == null ||
+    if (!mounted ||
+        target == null ||
         !_isCurrentIdentity(
           generation: generation,
           authUid: authUid,
@@ -289,7 +291,6 @@ class _ChatScreenState extends State<ChatScreen> {
         )) {
       return;
     }
-    if (!mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -497,10 +498,7 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       child: Row(
         children: [
-          const CircleAvatar(
-            radius: 26,
-            backgroundImage: AssetImage('images/c3.png'),
-          ),
+          UserInitialsAvatar(name: name, radius: 26),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

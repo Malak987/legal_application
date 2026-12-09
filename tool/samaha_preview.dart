@@ -1,6 +1,7 @@
 // LOCAL REVIEW ONLY. Production lib/main.dart never imports this entrypoint.
 // Uses the ORIGINAL HomePage, SessionScope, repositories and Samaha components.
-// Real bundled directory assets. Only operational home reads are mocked.
+// Reviewed directory data is projected into the public RPC response shape;
+// operational home reads are mocked. No production lib/ fallback is used.
 // No live Supabase connection or Auth account; never used by production bootstrap.
 import 'dart:async';
 import 'dart:convert';
@@ -13,6 +14,7 @@ import 'package:http/testing.dart';
 import 'package:legalserviceapp/constants/colors.dart';
 import 'package:legalserviceapp/services/api_client.dart';
 import 'package:legalserviceapp/services/auth_service.dart';
+import 'package:legalserviceapp/services/samaha_repository.dart';
 import 'package:legalserviceapp/state/session_controller.dart';
 import 'package:legalserviceapp/state/session_scope.dart';
 import 'package:legalserviceapp/views/home/homescreen.dart';
@@ -32,16 +34,21 @@ Future<void> main() async {
   final fixtureImage = homeFixtures ? await _drawGenericPreviewAvatar() : null;
   // Enable accessible browser navigation for the lifetime of this local review.
   SemanticsBinding.instance.ensureSemantics();
+  final directorySnapshot = await _loadPreviewDirectoryRpcSnapshot();
   final api = ApiClient(
     supabaseUrl: 'https://local-preview.invalid',
     supabaseAnonKey: 'local-fixture-not-a-real-key',
     client: MockClient((request) async {
+      if (request.method == 'POST' &&
+          request.url.path.startsWith('/rest/v1/rpc/rpc_samaha_directory_')) {
+        return _previewDirectoryRpc(request, directorySnapshot);
+      }
       if (request.method != 'GET') {
         return http.Response('{"message":"Read-only local review"}', 403);
       }
       final table = request.url.pathSegments.last;
-      // Only operational home sections are mocked. Samaha uses the exact
-      // production AssetBundle repository, with no fixture table transport.
+      // Operational home sections and the public directory RPC are both
+      // isolated in this local MockClient; no live Supabase project is called.
       if (table != 'lawyers' && table != 'legal_categories') {
         return http.Response(
           '{"message":"Operational accounts are unavailable in local review"}',
@@ -138,7 +145,7 @@ Future<void> main() async {
                     child: const Text(
                       homeFixtures
                           ? 'LOCAL UI TEST · Synthetic lawyer cards, not real people · بطاقات اختبار فقط، ليست بيانات أشخاص'
-                          : 'LOCAL REVIEW · Real bundled directory assets · Operational home data mocked',
+                          : 'LOCAL UI REVIEW · Reviewed dataset via test RPC · Portraits require published Storage (neutral fallback offline)',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 11,
@@ -163,6 +170,210 @@ Future<void> main() async {
       ),
     ),
   );
+}
+
+/// Preview-only projection of the reviewed pack into the public RPC envelope.
+/// Uses rootBundle so the preview still runs on Flutter Web as well as desktop.
+/// `lib/` never reads these assets; production resolves published Storage URLs.
+Future<Map<String, dynamic>> _loadPreviewDirectoryRpcSnapshot() async {
+  const root = 'assets/data/samaha/';
+  const files = <String, String>{
+    'companies.json': 'companies',
+    'services.json': 'services',
+    'team.json': 'people',
+    'locations.json': 'locations',
+    'faqs.json': 'faqs',
+    'contacts.json': 'contacts',
+    'relationships.json': 'relationships',
+    'media.json': 'media',
+  };
+  Future<Map<String, dynamic>> read(String file) async =>
+      (jsonDecode(await rootBundle.loadString('$root$file')) as Map)
+          .cast<String, dynamic>();
+  final manifest = await read('manifest.json');
+  final datasetId = manifest['dataset_id'] as String;
+  final docs = <String, Map<String, dynamic>>{
+    for (final file in files.keys) file: await read(file),
+  };
+  final companies =
+      (docs['companies.json']!['companies'] as List)
+          .cast<Map<String, dynamic>>();
+  final entries = <Map<String, dynamic>>[
+    for (final file in const [
+      'services.json',
+      'team.json',
+      'locations.json',
+      'faqs.json',
+      'contacts.json',
+    ])
+      ...(docs[file]![files[file]] as List).cast<Map<String, dynamic>>(),
+  ];
+  final links =
+      (docs['relationships.json']!['relationships'] as List)
+          .cast<Map<String, dynamic>>();
+  final media = <Map<String, dynamic>>[];
+  for (final raw
+      in (docs['media.json']!['media'] as List).cast<Map<String, dynamic>>()) {
+    final assetPath = raw['asset_path'] as String;
+    final bytes = await rootBundle.load(assetPath);
+    final ext = assetPath.split('.').last;
+    final sha = raw['original_sha256'] as String;
+    final id = raw['id'] as String;
+    media.add(<String, dynamic>{
+      'id': id,
+      'company_id': raw['company_id'],
+      'entry_id': raw['entry_id'],
+      'storage_bucket': SamahaRepository.mediaBucket,
+      'storage_path':
+          'published/$datasetId/${id}_${sha.substring(0, 16)}.$ext',
+      'mime_type': ext == 'png' ? 'image/png' : 'image/jpeg',
+      'byte_size': bytes.lengthInBytes,
+      'width': 250,
+      'height': 350,
+      'alt_text': raw['alt_text'],
+      'media_role': raw['media_role'],
+      'source_rights_status': raw['rights_status'],
+      'rights_status': raw['rights_status'],
+      'publication_basis': 'company_supplied',
+      'display_policy': raw['display_policy'],
+      'association_status': raw['association_status'],
+      'permission_evidence': raw['permission_evidence'],
+      'association_evidence': raw['association_evidence'],
+      'source_page_url': raw['source_page_url'],
+      'original_image_url': raw['original_image_url'],
+      'original_sha256': sha,
+      'source_card_sha256': raw['source_card_sha256'],
+      'publication_status': raw['publication_status'],
+      'reviewed_at': raw['reviewed_at'],
+      'review_basis': raw['review_basis'],
+      'source_refs': raw['source_refs'],
+    });
+  }
+  const sha =
+      '5b8c148ac0abf0d0f4e6bf78954b558057318f5be4cda5dc89b5031924be3263';
+  return <String, dynamic>{
+    'schema_version': 1,
+    'dataset_id': datasetId,
+    'release_version': 1,
+    'content_sha256': sha,
+    'snapshot_sha256': sha,
+    'is_active': true,
+    'published_at': '2026-11-02T11:22:13.642301+00:00',
+    'counts': <String, int>{
+      'companies': companies.length,
+      'divisions': companies.where((row) => row['kind'] == 'division').length,
+      'entries': entries.length,
+      'links': links.length,
+      'media': media.length,
+    },
+    'companies': companies,
+    'entries': entries,
+    'links': links,
+    'media': media,
+  };
+}
+
+http.Response _previewDirectoryRpc(
+  http.Request request,
+  Map<String, dynamic> snapshot,
+) {
+  http.Response json(Object body, [int status = 200]) => http.Response(
+    jsonEncode(body),
+    status,
+    headers: const {'content-type': 'application/json'},
+  );
+  final rpc = request.url.pathSegments.last;
+  final release = Map<String, dynamic>.from(snapshot)
+    ..remove('companies')
+    ..remove('entries')
+    ..remove('links')
+    ..remove('media');
+  if (rpc == SamahaRepository.manifestRpc) return json(release);
+  if (rpc == SamahaRepository.snapshotRpc) return json(snapshot);
+  if (rpc == SamahaRepository.entryRpc) {
+    final body =
+        (jsonDecode(request.body) as Map).cast<String, dynamic>();
+    final id = body['p_entry_id'] as String? ?? '';
+    final companies =
+        (snapshot['companies'] as List).cast<Map<String, dynamic>>();
+    final entries =
+        (snapshot['entries'] as List).cast<Map<String, dynamic>>();
+    final media = (snapshot['media'] as List).cast<Map<String, dynamic>>();
+    final links = (snapshot['links'] as List).cast<Map<String, dynamic>>();
+    for (final company in companies) {
+      if (company['id'] == id) {
+        final scope = <String>{
+          id,
+          for (final c in companies)
+            if (c['parent_id'] == id) c['id'] as String,
+        };
+        return json(<String, dynamic>{
+          'release': release,
+          'kind': 'company',
+          'company': company,
+          'companies':
+              companies
+                  .where((c) => c['id'] == id || c['parent_id'] == id)
+                  .toList(),
+          'entry': null,
+          'entries':
+              entries.where((e) => scope.contains(e['company_id'])).toList(),
+          'related': <dynamic>[],
+          'contacts':
+              entries
+                  .where(
+                    (e) =>
+                        scope.contains(e['company_id']) &&
+                        e['kind'] == 'contact',
+                  )
+                  .toList(),
+          'links': links.where((l) => l['company_id'] == id).toList(),
+          'media': media.where((m) => m['company_id'] == id).toList(),
+        });
+      }
+    }
+    for (final entry in entries) {
+      if (entry['id'] != id) continue;
+      final relatedLinks =
+          links
+              .where((l) => l['from_id'] == id || l['to_id'] == id)
+              .toList();
+      final relatedIds = <String>{
+        for (final l in relatedLinks)
+          (l['from_id'] == id ? l['to_id'] : l['from_id']) as String,
+      };
+      return json(<String, dynamic>{
+        'release': release,
+        'kind': 'entry',
+        'company': companies.singleWhere(
+          (c) => c['id'] == entry['company_id'],
+        ),
+        'entry': entry,
+        'related':
+            entries
+                .where((e) => e['id'] != id && relatedIds.contains(e['id']))
+                .toList(),
+        'contacts':
+            entries
+                .where(
+                  (e) =>
+                      e['kind'] == 'contact' &&
+                      e['company_id'] == entry['company_id'],
+                )
+                .toList(),
+        'links': relatedLinks,
+        'media': media.where((m) => m['entry_id'] == id).toList(),
+      });
+    }
+    return json(<String, String>{
+      'code': 'PT404',
+      'message': 'SAMAHA_ENTRY_NOT_FOUND',
+    }, 404);
+  }
+  return json(<String, String>{
+    'code': 'PGRST202',
+    'message': 'Unknown preview RPC',
+  }, 404);
 }
 
 class _LocalReadOnlyAuth implements AuthGateway {

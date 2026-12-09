@@ -6,9 +6,6 @@ import '../../models/lawyer_availability.dart';
 import '../../models/product_model.dart';
 import '../../services/api_client.dart';
 import '../../state/session_scope.dart';
-import '../../utils/app_localizations.dart';
-import '../../utils/currency_formatter.dart';
-import '../../utils/date_time_formatter.dart';
 import '../../widgets/customapp_bar.dart';
 import '../../widgets/custombtn.dart';
 import '../../widgets/detailstext1.dart';
@@ -76,7 +73,7 @@ class AvailabilityCalendarScheduleScreenState
   /// inside a scroll view — it needs a bounded height, otherwise it throws
   /// "Vertical viewport was given unbounded height" and no day cells exist to
   /// tap. Room for the header, the weekday row and six weeks of days.
-  static const double calendarHeight = 320;
+  static const double calendarHeight = 336;
 
   // ---- chosen lawyer -------------------------------------------------------
   String? _lawyerId;
@@ -349,20 +346,11 @@ class AvailabilityCalendarScheduleScreenState
       );
 
       if (!mounted) return;
-      final language = Localizations.localeOf(context).languageCode;
-      final loc = AppLocalizations(language);
-      final priceNum = created['totalPrice'] as num?;
-      final priceStr =
-          priceNum != null
-              ? CurrencyFormatter.format(priceNum, language: language)
-              : null;
+      final price = (created['totalPrice'] as num?)?.toStringAsFixed(0);
       _showMessage(
-        priceStr == null
-            ? loc.t('Booking requested.', 'تم طلب الحجز.')
-            : loc.t(
-              'Booking requested. Total: $priceStr.',
-              'تم طلب الحجز. الإجمالي: $priceStr.',
-            ),
+        price == null
+            ? 'Booking requested.'
+            : 'Booking requested. Total: $price.',
       );
       // The server is authoritative: reload so anything it now considers taken
       // (including this booking) is reflected.
@@ -386,9 +374,8 @@ class AvailabilityCalendarScheduleScreenState
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   // ---------------------------------------------------------------------------
@@ -405,10 +392,7 @@ class AvailabilityCalendarScheduleScreenState
           padding: const EdgeInsets.symmetric(horizontal: 13.0, vertical: 20.0),
           child: Column(
             children: [
-              CustomAppBar(
-                text: AppLocalizations.of(context).availability,
-                text1: '',
-              ),
+              const CustomAppBar(text: 'Availability', text1: ''),
               const SizedBox(height: 14),
               if (choosingLawyer)
                 Expanded(child: _buildLawyerPicker())
@@ -465,10 +449,7 @@ class AvailabilityCalendarScheduleScreenState
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: ListTile(
-                  leading: const Icon(
-                    Icons.person,
-                    color: AppColors.text3Color,
-                  ),
+                  leading: const Icon(Icons.person, color: AppColors.text3Color),
                   title: Text(
                     lawyer.name.trim().isEmpty ? 'Unnamed lawyer' : lawyer.name,
                     style: const TextStyle(fontWeight: FontWeight.w600),
@@ -570,8 +551,8 @@ class AvailabilityCalendarScheduleScreenState
         // Only days with published availability are selectable, which is what
         // stops a user from walking into a guaranteed 400 from the server.
         enabledDayPredicate: _hasAvailability,
-        selectedDayPredicate:
-            (day) => _selectedDate != null && isSameDay(_selectedDate, day),
+        selectedDayPredicate: (day) =>
+            _selectedDate != null && isSameDay(_selectedDate, day),
         onDaySelected: (selectedDay, focusedDay) {
           setState(() {
             _selectedDate = selectedDay;
@@ -582,6 +563,7 @@ class AvailabilityCalendarScheduleScreenState
         },
         rowHeight: 42,
         daysOfWeekHeight: 20,
+        sixWeekMonthsEnforced: true,
         headerStyle: const HeaderStyle(
           formatButtonVisible: false,
           titleCentered: true,
@@ -630,106 +612,92 @@ class AvailabilityCalendarScheduleScreenState
 
   Widget _buildSlots() {
     final day = _selectedDate;
-    final loc = AppLocalizations.of(context);
-    final language = loc.language;
 
     if (day == null) {
-      return _Status(
+      return const _Status(
         icon: Icons.event_available_outlined,
-        title: loc.pickDate,
-        detail: loc.pickDateDetail,
+        title: 'Pick a date',
+        detail: 'Days with a dot have published availability.',
       );
     }
 
     final slots = _slotsOn(day);
     if (slots.isEmpty) {
-      return _Status(
+      return const _Status(
         icon: Icons.event_busy,
-        title: loc.noSlotsDate,
-        detail: loc.chooseAnotherDay,
+        title: 'No slots on this date',
+        detail: 'Choose another day from the calendar.',
       );
     }
 
-    final maxHours =
-        _selectedMinutes == null ? 1 : _maxHoursFor(day, _selectedMinutes!);
-
-    final dateLabel =
-        language == 'ar'
-            ? AppTimeFormatter.formatDate(day, language: language)
-            : LawyerAvailability.dateKey(day);
+    final maxHours = _selectedMinutes == null
+        ? 1
+        : _maxHoursFor(day, _selectedMinutes!);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          loc.availableSlotsFor(dateLabel),
+          'Available slots for ${LawyerAvailability.dateKey(day)}',
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 10),
         Wrap(
           spacing: 10,
           runSpacing: 10,
-          children:
-              slots.map((minutes) {
-                final held = _isHeld(day, minutes);
-                final selected = _selectedMinutes == minutes;
-                final slotLabel = LawyerAvailability.localizedLabel(
-                  minutes,
-                  language,
-                );
+          children: slots.map((minutes) {
+            final held = _isHeld(day, minutes);
+            final selected = _selectedMinutes == minutes;
 
-                return GestureDetector(
-                  onTap:
-                      held
-                          ? null
-                          : () => setState(() {
-                            _selectedMinutes = minutes;
-                            _hours = 1;
-                          }),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color:
-                          held
-                              ? Colors.grey.shade200
-                              : selected
-                              ? Colors.deepPurpleAccent
-                              : Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color:
-                            selected
-                                ? Colors.deepPurpleAccent
-                                : Colors.grey.shade300,
-                        width: 2,
-                      ),
-                    ),
-                    child: Text(
-                      held ? '$slotLabel ${loc.booked}' : slotLabel,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color:
-                            held
-                                ? Colors.grey.shade600
-                                : selected
-                                ? Colors.white
-                                : Colors.black,
-                        fontWeight:
-                            selected ? FontWeight.bold : FontWeight.normal,
-                      ),
-                    ),
+            return GestureDetector(
+              // A slot the user already holds stays visible but cannot be
+              // picked again; the server would refuse it with a 409 anyway.
+              onTap: held
+                  ? null
+                  : () => setState(() {
+                        _selectedMinutes = minutes;
+                        _hours = 1;
+                      }),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: held
+                      ? Colors.grey.shade200
+                      : selected
+                          ? Colors.deepPurpleAccent
+                          : Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: selected
+                        ? Colors.deepPurpleAccent
+                        : Colors.grey.shade300,
+                    width: 2,
                   ),
-                );
-              }).toList(),
+                ),
+                child: Text(
+                  held
+                      ? '${LawyerAvailability.label(minutes)} (booked)'
+                      : LawyerAvailability.label(minutes),
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: held
+                        ? Colors.grey.shade600
+                        : selected
+                            ? Colors.white
+                            : Colors.black,
+                    fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
         ),
         if (_selectedMinutes != null) ...[
           const SizedBox(height: 18),
-          Text(
-            loc.duration,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+          const Text(
+            'Duration',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -738,7 +706,7 @@ class AvailabilityCalendarScheduleScreenState
               final hours = index + 1;
               final selected = _hours == hours;
               return ChoiceChip(
-                label: Text(loc.hoursCount(hours)),
+                label: Text(hours == 1 ? '1 hour' : '$hours hours'),
                 selected: selected,
                 onSelected: (_) => setState(() => _hours = hours),
               );
@@ -752,8 +720,6 @@ class AvailabilityCalendarScheduleScreenState
   Widget _buildBottomBar() {
     final ready = _selectedDate != null && _selectedMinutes != null;
     final total = _estimatedTotal;
-    final loc = AppLocalizations.of(context);
-    final language = loc.language;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
@@ -764,10 +730,10 @@ class AvailabilityCalendarScheduleScreenState
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                loc.totalFor(
-                  CurrencyFormatter.format(total, language: language),
-                  loc.hoursCount(_hours),
-                ),
+                // Computed from the lawyer's stored hourly rate — the same
+                // number the server multiplies by `hours`. The response is
+                // still authoritative; this only avoids a surprise.
+                'Total: $total for ${_hours == 1 ? '1 hour' : '$_hours hours'}',
                 style: const TextStyle(
                   fontSize: 12,
                   color: AppColors.text2Color,
@@ -775,7 +741,7 @@ class AvailabilityCalendarScheduleScreenState
               ),
             ),
           CustomButton(
-            text: _submitting ? loc.bookingInProgress : loc.confirmBooking,
+            text: _submitting ? 'Booking…' : 'Confirm Booking',
             onTap: () {
               if (!ready || _submitting) return;
               _confirm();

@@ -19,14 +19,12 @@ import 'dart:io';
 import 'package:legalserviceapp/config/supabase_client_config.dart';
 
 const String defaultSupabaseUrl = 'https://qqfzbecwhewswkyxgebu.supabase.co';
+const String defaultIosAuthRedirectUrl = 'com.samaha.legal://auth/callback';
+const String defaultAndroidAuthRedirectUrl = 'legalserviceapp://auth-callback';
 const List<String> defineNames = <String>[
   'SUPABASE_URL',
   'SUPABASE_ANON_KEY',
   'SUPABASE_AUTH_REDIRECT_URL',
-  // Client registration is compiled out of the app unless this is 'true'.
-  // Without it a Debug build can never exercise the signup + confirmation
-  // journey, so the helper must be able to forward it like the others.
-  'ENABLE_CLIENT_SIGNUP',
 ];
 const List<String> serverOnlyVariables = <String>[
   'SUPABASE_SERVICE_ROLE_KEY',
@@ -40,11 +38,29 @@ class ResolvedDefines {
   final Map<String, String> sources;
 }
 
+/// Returns the native callback for a single-platform `build` target, or null
+/// when the target device is not fixed on the command line (e.g. `flutter run`
+/// or `validate`) so `SupabaseConfig.resolveAuthRedirectUrl` can pick per
+/// platform at runtime instead of forcing the iOS scheme onto Android.
+String? defaultRedirectForTarget(List<String> cliArgs) {
+  if (cliArgs.length >= 2 && cliArgs.first == 'build') {
+    final target = cliArgs[1];
+    if (target == 'apk' || target == 'appbundle') {
+      return defaultAndroidAuthRedirectUrl;
+    }
+    if (target == 'ipa' || target == 'ios') {
+      return defaultIosAuthRedirectUrl;
+    }
+  }
+  return null;
+}
+
 /// Environment first, then [localFile] (a `--dart-define-from-file` JSON).
 ResolvedDefines resolveDefines(
   Map<String, String> environment,
-  File localFile,
-) {
+  File localFile, {
+  List<String> cliArgs = const <String>[],
+}) {
   Map<String, dynamic> fromFile = const <String, dynamic>{};
   if (localFile.existsSync()) {
     final decoded = jsonDecode(localFile.readAsStringSync());
@@ -75,6 +91,12 @@ ResolvedDefines resolveDefines(
     } else if (name == 'SUPABASE_URL') {
       values[name] = defaultSupabaseUrl;
       sources[name] = 'default';
+    } else if (name == 'SUPABASE_AUTH_REDIRECT_URL') {
+      final targetDefault = defaultRedirectForTarget(cliArgs);
+      values[name] = targetDefault ?? '';
+      sources[name] = targetDefault != null
+          ? 'platform-default'
+          : 'platform-default (runtime)';
     } else {
       values[name] = '';
       sources[name] = 'unset';
@@ -180,6 +202,7 @@ Future<int> runTool(
     resolved = resolveDefines(
       env,
       File('${dir.path}/${SupabaseClientConfig.localDefinesFile}'),
+      cliArgs: cliArgs,
     );
   } on FormatException catch (error) {
     stderrSink.writeln(
@@ -216,13 +239,8 @@ Future<int> runTool(
     )
     ..writeln(
       '  SUPABASE_AUTH_REDIRECT_URL '
-      '${resolved.values['SUPABASE_AUTH_REDIRECT_URL']!.isEmpty ? '(not set)' : resolved.values['SUPABASE_AUTH_REDIRECT_URL']} '
+      '${resolved.values['SUPABASE_AUTH_REDIRECT_URL']!.isEmpty ? '(auto: Android $defaultAndroidAuthRedirectUrl · iOS $defaultIosAuthRedirectUrl)' : resolved.values['SUPABASE_AUTH_REDIRECT_URL']} '
       '[${resolved.sources['SUPABASE_AUTH_REDIRECT_URL']}]',
-    )
-    ..writeln(
-      '  ENABLE_CLIENT_SIGNUP '
-      '${resolved.values['ENABLE_CLIENT_SIGNUP']!.isEmpty ? '(not set)' : resolved.values['ENABLE_CLIENT_SIGNUP']} '
-      '[${resolved.sources['ENABLE_CLIENT_SIGNUP']}]',
     );
   if (validateOnly) return 0;
 

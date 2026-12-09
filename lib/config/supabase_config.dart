@@ -38,19 +38,56 @@ class SupabaseConfig {
     defaultValue: '',
   );
 
-  /// Exact, verified custom-scheme callback used by Legal App authentication
-  /// (`legalserviceapp://auth-callback`). Lawyer invitations are activated on
-  /// the web dashboard and never rely on a native callback.
-  static const String authRedirectUrl = String.fromEnvironment(
+  /// Native iOS auth callback for email confirmation and password recovery.
+  static const String iosAuthRedirectUrl = 'com.samaha.legal://auth/callback';
+
+  /// Native Android auth callback for email confirmation and password recovery.
+  static const String androidAuthRedirectUrl = 'legalserviceapp://auth-callback';
+
+  /// Optional explicit override. When empty (the default), each platform uses
+  /// its own allow-listed scheme instead of forcing the iOS scheme on Android.
+  static const String authRedirectUrlOverride = String.fromEnvironment(
     'SUPABASE_AUTH_REDIRECT_URL',
     defaultValue: '',
   );
 
-  /// Public registration stays disabled until the live Auth identity-linking
-  /// trigger has been hardened and the post-confirmation profile flow has been
-  /// verified. Login remains available when Supabase is configured.
+  /// Resolves the native auth redirect for the running platform. An explicit
+  /// non-empty [authRedirectUrlOverride] (or constructor argument on
+  /// `SupabaseAuthGateway`) always wins; otherwise Android gets
+  /// [androidAuthRedirectUrl] and iOS/web get [iosAuthRedirectUrl]. Both native
+  /// URIs must be allow-listed in Supabase Auth → URL Configuration.
+  /// Lawyer invitations are still activated on the web dashboard only.
+  static String resolveAuthRedirectUrl({
+    bool isWeb = false,
+    bool isAndroid = false,
+  }) {
+    final override = authRedirectUrlOverride.trim();
+    if (override.isNotEmpty) return override;
+    if (!isWeb && isAndroid) return androidAuthRedirectUrl;
+    return iosAuthRedirectUrl;
+  }
+
+  /// Public client self-registration (email/password only). Server-side
+  /// `link_migrated_auth_user` provisions a fixed `user` (client-equivalent)
+  /// profile only after the email address is confirmed; no role is ever
+  /// accepted from the client.
   static const bool enableClientSignup = bool.fromEnvironment(
     'ENABLE_CLIENT_SIGNUP',
+    defaultValue: true,
+  );
+
+  /// Explicit opt-in for the public lawyer catalogue read path. Keep disabled
+  /// until the target database's security migration and hosted checks have been
+  /// approved; configuring Supabase Auth alone must not change data routing.
+  static const bool useSupabaseLawyerCatalog = bool.fromEnvironment(
+    'USE_SUPABASE_LAWYER_CATALOG',
+    defaultValue: false,
+  );
+
+  /// Explicit opt-in for owner-scoped favorite reads and writes. Keep disabled
+  /// until the reviewed favorites RLS/RPC contract is approved on the target.
+  static const bool useSupabaseFavorites = bool.fromEnvironment(
+    'USE_SUPABASE_FAVORITES',
     defaultValue: false,
   );
 

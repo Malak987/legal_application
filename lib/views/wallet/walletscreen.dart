@@ -1,5 +1,8 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
+import '../../config/app_brand_config.dart';
 import '../../constants/colors.dart';
 import '../../services/api_client.dart';
 import '../../state/session_scope.dart';
@@ -18,6 +21,11 @@ class WalletScreen extends StatefulWidget {
 }
 
 class _WalletScreenState extends State<WalletScreen> {
+  /// Apple App Review Guideline 3.1.1 gate applies to iOS only; Android keeps
+  /// its wallet transaction entry points alongside office contact.
+  static bool get _showTransactionEntries =>
+      kIsWeb || defaultTargetPlatform != TargetPlatform.iOS;
+
   double _balance = 0.0;
   List<Map<String, dynamic>> _transactions = const <Map<String, dynamic>>[];
   bool _loading = true;
@@ -178,49 +186,61 @@ class _WalletScreenState extends State<WalletScreen> {
             size: 32,
             color: Colors.white,
           ),
-          const SizedBox(height: 15),
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: AppColors.buttonColor,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
-            ),
-            onPressed: () async {
-              final changed = await Navigator.push<bool>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => const TopUpScreen(),
-                ),
-              );
-              if (changed == true && mounted) {
-                _load();
-              }
-            },
-            icon: const Icon(Icons.account_balance_wallet_outlined, size: 22),
-            label: const Text1(text1: 'New Transaction', size: 16),
+          const SizedBox(height: 10),
+          const Text2(
+            text2:
+                'Confirmed payments and refunds for Samaha legal services are recorded here by our office.',
+            color: Colors.white70,
           ),
+          if (_showTransactionEntries) ...[
+            const SizedBox(height: 15),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: AppColors.buttonColor,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 20,
+                ),
+              ),
+              onPressed: _openTransactionScreen,
+              icon: const Icon(Icons.account_balance_wallet_outlined, size: 22),
+              label: const Text1(text1: 'New Transaction', size: 16),
+            ),
+          ],
         ],
       ),
     );
+  }
+
+  Future<void> _openTransactionScreen() async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const TopUpScreen()),
+    );
+    if (changed == true && mounted) {
+      _load();
+    }
   }
 
   Widget _buildQuickActions() {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceAround,
       children: [
-        _buildActionTile(Icons.add_circle_outline, 'Top Up', () async {
-          final changed = await Navigator.push<bool>(
+        if (_showTransactionEntries)
+          _buildActionTile(
+            Icons.add_circle_outline,
+            'Top Up',
+            _openTransactionScreen,
+          ),
+        _buildActionTile(Icons.support_agent_outlined, 'Contact Office', () {
+          AppBrandConfig.emailSupport(
             context,
-            MaterialPageRoute(
-              builder: (_) => const TopUpScreen(),
-            ),
+            subject: 'Legal services invoice / retainer',
           );
-          if (changed == true && mounted) {
-            _load();
-          }
         }),
         _buildActionTile(Icons.history, 'Transactions', () {
           Navigator.push(

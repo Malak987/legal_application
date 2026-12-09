@@ -1,59 +1,90 @@
 import 'package:flutter/material.dart';
 
- import '../constants/colors.dart';
+import '../constants/colors.dart';
 import 'detailstext1.dart';
 
 class CustomAppBar extends StatelessWidget {
   final String text, text1;
   final Color backgroundColor;
+  final Widget? trailing;
 
-
-  const CustomAppBar({super.key,required this.text,
+  const CustomAppBar({
+    super.key,
+    required this.text,
     required this.text1,
-    this.backgroundColor = AppColors.buttonColor,});
+    this.backgroundColor = AppColors.buttonColor,
+    this.trailing,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final subtitle = text1.trim();
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 10), // Decreased vertical padding for reduced height
+      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 10),
       decoration: BoxDecoration(
-        color: backgroundColor, // Use the background color passed or default to purpleAccent
-        borderRadius: BorderRadius.circular(8), // Added border radius for rounded corners
-        boxShadow: [
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(8),
+        boxShadow: const [
           BoxShadow(
-            color: Color.fromARGB((0.2 * 255).toInt(), 128, 128, 128),
-            spreadRadius: 2,
+            color: Color.fromARGB(51, 128, 128, 128),
+            spreadRadius: 1,
             blurRadius: 5,
-            offset: const Offset(0, 3), // Shadow position
+            offset: Offset(0, 3),
           ),
         ],
       ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           CircleAvatar(
             radius: 20,
             backgroundColor: Colors.white,
-            child: Center(
-              child: IconButton(
-                icon: const Icon(Icons.arrow_back, color:AppColors.buttonColor,size: 20,),
-                onPressed: () {
-                  Navigator.of(context).pop(); // Back navigation
-                },
+            child: IconButton(
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              icon: const Icon(
+                Icons.arrow_back,
+                color: AppColors.buttonColor,
+                size: 20,
               ),
+              onPressed: () {
+                if (Navigator.of(context).canPop()) {
+                  Navigator.of(context).pop();
+                }
+              },
             ),
-
-
           ),
-          Text1(
-            text1: text,
-            color: Colors.white,
-            size: 17,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text1(
+                  text1: text,
+                  color: Colors.white,
+                  size: 17,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                ),
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.white70,
+                    ),
+                  ),
+              ],
+            ),
           ),
-          Text1(
-            text1: text1,
-            size: 16,
-            color: Colors.grey, // Optional smaller text
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 40,
+            height: 40,
+            child: trailing ?? const SizedBox.shrink(),
           ),
         ],
       ),

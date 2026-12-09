@@ -3,14 +3,12 @@ import 'package:flutter/material.dart';
 import '../../../constants/colors.dart';
 import '../../../services/api_client.dart';
 import '../../../state/session_scope.dart';
-import '../../../utils/app_localizations.dart';
-import '../../../utils/currency_formatter.dart';
-import '../../../utils/date_time_formatter.dart';
 import '../../../widgets/custom_outline_button.dart';
 import '../../../widgets/customapp_bar.dart';
 import '../../../widgets/custombtn.dart';
 import '../../../widgets/detailstext1.dart';
 import '../../../widgets/detailstext2.dart';
+import '../../../widgets/user_initials_avatar.dart';
 import '../../availablitycalendar/avaialblity_calendar.dart';
 import '../../reviews/writereview.dart';
 
@@ -41,7 +39,8 @@ class CompletedOrdersState extends State<CompletedOrders> {
   }
 
   Future<void> _reload() {
-    final future = SessionScope.read(context).repository
+    final future = SessionScope.read(context)
+        .repository
         .fetchBookings(status: 'Completed')
         .then((rows) => rows.where(_isCompleted).toList());
     setState(() {
@@ -57,9 +56,6 @@ class CompletedOrdersState extends State<CompletedOrders> {
 
   @override
   Widget build(BuildContext context) {
-    final loc = AppLocalizations.of(context);
-    final language = loc.language;
-
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -67,7 +63,7 @@ class CompletedOrdersState extends State<CompletedOrders> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CustomAppBar(text: loc.completedBookings, text1: ''),
+              const CustomAppBar(text: 'Completed Bookings', text1: ''),
               const SizedBox(height: 20),
               Expanded(
                 child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -79,30 +75,21 @@ class CompletedOrdersState extends State<CompletedOrders> {
                     if (snapshot.hasError) {
                       return _CompletedPlaceholder(
                         icon: Icons.error_outline,
-                        title: loc.t(
-                          'Could not load completed bookings',
-                          'تعذّر تحميل الحجوزات المكتملة',
-                        ),
-                        detail:
-                            snapshot.error is ApiException
-                                ? (snapshot.error as ApiException).message
-                                : loc.t(
-                                  'Please try again.',
-                                  'يُرجى المحاولة مرة أخرى.',
-                                ),
+                        title: 'Could not load completed bookings',
+                        detail: snapshot.error is ApiException
+                            ? (snapshot.error as ApiException).message
+                            : 'Please try again.',
                         onRetry: _reload,
                       );
                     }
                     final bookings =
                         snapshot.data ?? const <Map<String, dynamic>>[];
                     if (bookings.isEmpty) {
-                      return _CompletedPlaceholder(
+                      return const _CompletedPlaceholder(
                         icon: Icons.event_available_outlined,
-                        title: loc.noCompletedBookings,
-                        detail: loc.t(
-                          'Finished consultations will appear here so you can leave a review or re-book.',
-                          'ستظهر الاستشارات المكتملة هنا لإضافة تقييم أو إعادة الحجز.',
-                        ),
+                        title: 'No completed bookings yet',
+                        detail:
+                            'Finished consultations will appear here so you can leave a review or re-book.',
                       );
                     }
 
@@ -117,18 +104,8 @@ class CompletedOrdersState extends State<CompletedOrders> {
                               (b['lawyerName']?.toString() ?? '').trim();
                           final date = b['date']?.toString() ?? '';
                           final time = b['time']?.toString() ?? '';
-                          final hoursNum = (b['hours'] as num?)?.toInt() ?? 1;
-                          final hoursStr = loc.hoursCount(hoursNum);
+                          final hours = b['hours']?.toString() ?? '1';
                           final price = b['totalPrice']?.toString() ?? '0';
-                          final formattedPrice = CurrencyFormatter.format(
-                            price,
-                            language: language,
-                          );
-                          final dateTime = AppTimeFormatter.formatDateAndTime(
-                            date,
-                            time,
-                            language: language,
-                          );
 
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 10),
@@ -145,28 +122,19 @@ class CompletedOrdersState extends State<CompletedOrders> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 6,
-                                          ),
+                                          padding:
+                                              const EdgeInsets.only(top: 6),
                                           child: SizedBox(
                                             height: 80,
                                             width: 110,
                                             child: ClipRRect(
                                               borderRadius:
                                                   BorderRadius.circular(8),
-                                              child: Image.asset(
-                                                'images/lawyer2.png',
-                                                fit: BoxFit.cover,
-                                                errorBuilder:
-                                                    (_, __, ___) =>
-                                                        const Center(
-                                                          child: Icon(
-                                                            Icons.person,
-                                                            color:
-                                                                AppColors
-                                                                    .text3Color,
-                                                          ),
-                                                        ),
+                                              child: PublicInitialsPortrait(
+                                                name: lawyerName,
+                                                rawImage:
+                                                    b['lawyerImage']
+                                                        ?.toString(),
                                               ),
                                             ),
                                           ),
@@ -178,18 +146,14 @@ class CompletedOrdersState extends State<CompletedOrders> {
                                                 CrossAxisAlignment.start,
                                             children: [
                                               Text1(
-                                                text1:
-                                                    lawyerName.isEmpty
-                                                        ? loc.t(
-                                                          'Lawyer',
-                                                          'المحامي',
-                                                        )
-                                                        : lawyerName,
+                                                text1: lawyerName.isEmpty
+                                                    ? 'Lawyer'
+                                                    : lawyerName,
                                               ),
                                               Text2(
-                                                text2: '$dateTime ($hoursStr)',
+                                                text2: '$date • $time (${hours}h)',
                                               ),
-                                              Text1(text1: formattedPrice),
+                                              Text1(text1: '\$$price'),
                                             ],
                                           ),
                                         ),
@@ -201,24 +165,22 @@ class CompletedOrdersState extends State<CompletedOrders> {
                                         children: [
                                           Flexible(
                                             child: CustomOutlinedButton(
-                                              text: loc.rate,
+                                              text: 'Rate',
                                               onTap: () {
                                                 Navigator.push(
                                                   context,
                                                   MaterialPageRoute(
-                                                    builder:
-                                                        (
-                                                          _,
-                                                        ) => WriteReviewScreen(
-                                                          initialLawyerId:
-                                                              lawyerId.isEmpty
-                                                                  ? null
-                                                                  : lawyerId,
-                                                          initialLawyerName:
-                                                              lawyerName.isEmpty
-                                                                  ? null
-                                                                  : lawyerName,
-                                                        ),
+                                                    builder: (_) =>
+                                                        WriteReviewScreen(
+                                                      initialLawyerId:
+                                                          lawyerId.isEmpty
+                                                              ? null
+                                                              : lawyerId,
+                                                      initialLawyerName:
+                                                          lawyerName.isEmpty
+                                                              ? null
+                                                              : lawyerName,
+                                                    ),
                                                   ),
                                                 );
                                               },
@@ -227,24 +189,21 @@ class CompletedOrdersState extends State<CompletedOrders> {
                                           const SizedBox(width: 12),
                                           Flexible(
                                             child: CustomButton(
-                                              text: loc.reBook,
+                                              text: 'Re-Book',
                                               onTap: () {
                                                 Navigator.push(
                                                   context,
                                                   MaterialPageRoute(
-                                                    builder:
-                                                        (
-                                                          _,
-                                                        ) => AvailabilityCalendarScheduleScreen(
-                                                          lawyerId:
-                                                              lawyerId.isEmpty
-                                                                  ? null
-                                                                  : lawyerId,
-                                                          lawyerName:
-                                                              lawyerName.isEmpty
-                                                                  ? null
-                                                                  : lawyerName,
-                                                        ),
+                                                    builder: (_) =>
+                                                        AvailabilityCalendarScheduleScreen(
+                                                      lawyerId: lawyerId.isEmpty
+                                                          ? null
+                                                          : lawyerId,
+                                                      lawyerName:
+                                                          lawyerName.isEmpty
+                                                              ? null
+                                                              : lawyerName,
+                                                    ),
                                                   ),
                                                 );
                                               },

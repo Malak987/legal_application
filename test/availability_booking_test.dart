@@ -430,6 +430,24 @@ void _screenTests() {
     expect(calendar.lastDay.isAfter(today), isTrue);
   });
 
+  testWidgets(
+    'six-week calendar fits a compact phone viewport',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await pumpScreen(tester, _Fake(), lawyerId: 'lawyer-1');
+
+      final calendar = tester.widget<TableCalendar<int>>(
+        find.byType(TableCalendar<int>),
+      );
+      expect(calendar.sixWeekMonthsEnforced, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('a day without availability is not selectable', (tester) async {
     final fake = _Fake();
     await pumpScreen(tester, fake, lawyerId: 'lawyer-1');

@@ -31,8 +31,9 @@ class AppProfile {
   /// invalid and must never be treated as a client account.
   final String role;
 
-  /// Whether this row declares one of the roles currently supported by the
-  /// supported schema. Recognition alone does not authorize a mobile screen.
+  /// Whether this row declares one of the roles recognized by the client.
+  /// `user` is the role provisioned by live `link_migrated_auth_user()` for
+  /// ordinary confirmed sign-ups and is client-equivalent in RLS.
   bool get hasValidRole =>
       const {'client', 'user', 'lawyer', 'admin', 'owner'}.contains(role);
   final String avatar;
@@ -43,13 +44,11 @@ class AppProfile {
   /// the profile, which happens when the invited email is confirmed on the web.
   final String onboardingStatus;
 
-  /// True only for the exact `admin` role. An unknown or mis-cased role is
-  /// treated as "not an administrator", matching the backend, which compares
-  /// `role === 'admin'` strictly.
-  bool get isAdmin => role == 'admin';
+  /// True for `admin` and `owner`, matching live `private.is_admin()`. Mobile
+  /// sign-in still admits only client/active-lawyer profiles (`authorizedRole`
+  /// in `AuthService`); internal staff use `admin_panel`.
+  bool get isAdmin => role == 'admin' || role == 'owner';
   bool get isLawyer => role == 'lawyer';
-
-  /// Both ordinary roles are accepted; never infer a role from a missing value.
   bool get isClient => role == 'client' || role == 'user';
 
   /// Name to show in the UI, falling back to the email local-part.
@@ -90,12 +89,12 @@ class AppProfile {
   /// Editable profile fields only. Identity, role, and onboarding lifecycle
   /// stay server-owned and are never serialized back to Supabase by the app.
   Map<String, dynamic> toJson() => {
-    'name': name,
-    'email': email,
-    'phone': phone,
-    'avatar': avatar,
-    'address': address,
-  };
+        'name': name,
+        'email': email,
+        'phone': phone,
+        'avatar': avatar,
+        'address': address,
+      };
 
   @override
   String toString() => 'AppProfile($uid, role: $role)';

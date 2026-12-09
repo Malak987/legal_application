@@ -188,7 +188,7 @@ class _SamahaHomeSectionState extends State<SamahaHomeSection> {
                       children: [
                         Expanded(
                           child: Text(
-                            s.offlineDirectory,
+                            s.publicDirectory,
                             style: const TextStyle(
                               fontSize: 11,
                               color: AppColors.corporateMuted,

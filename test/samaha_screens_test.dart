@@ -38,7 +38,7 @@ Map<String, dynamic> lawyer(int i) => {
   'name': 'Existing Lawyer $i',
   'price': 'EGP 50',
   'rating': 4.5,
-  'image': 'images/lawyer2.png',
+  'image': 'lawyer-avatars/lawyer-$i.png',
   'specialty': 'Family law',
   'location': 'Sohag',
 };
@@ -51,6 +51,7 @@ Future<void> pumpHome(
   Future<http.Response> Function(http.Request)? lawyers,
   bool settle = true,
   bool operationalOffline = false,
+  bool samahaUnpublished = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -59,13 +60,18 @@ Future<void> pumpHome(
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.platformDispatcher.clearLocaleTestValue);
   final api = testApiClient(
+    supabaseUrl: samahaTestSupabaseUrl,
     handler: (request, _) async {
-      expect(
-        request.url.path,
-        isNot(contains('samaha_')),
-        reason: 'Directory content must never use the operational API',
+      final samaha = maybeSamahaRpcResponse(
+        request,
+        unpublished: samahaUnpublished,
       );
-      if (operationalOffline) {
+      if (samaha != null) return samaha;
+      expect(request.method, isNot('POST'),
+          reason: 'Home operational reads use GET; Samaha uses public RPC POST');
+      if (operationalOffline &&
+          (request.url.path.endsWith('legal_categories') ||
+              request.url.path.endsWith('lawyers'))) {
         return supabaseError(503, 'Operational services offline');
       }
       if (request.url.path.endsWith('legal_categories')) {
@@ -87,20 +93,17 @@ Future<void> pumpHome(
   addTearDown(session.dispose);
   addTearDown(gateway.dispose);
   await tester.pumpWidget(
-    DefaultAssetBundle(
-      bundle: SamahaTestBundle(),
-      child: SessionScope(
-        controller: session,
-        child: MaterialApp(
-          builder:
-              (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: TextScaler.linear(scale)),
-                child: child!,
-              ),
-          home: const HomePage(),
-        ),
+    SessionScope(
+      controller: session,
+      child: MaterialApp(
+        builder:
+            (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+        home: const HomePage(),
       ),
     ),
   );
@@ -113,7 +116,9 @@ Future<SamahaController> loadedController({
   Map<String, dynamic>? data,
 }) async {
   final controller = SamahaController(
-    loader: () async => SamahaCatalog.fromJson(data ?? samahaFixture()),
+    loader:
+        ({bool forceRefresh = false}) async =>
+            SamahaCatalog.fromJson(data ?? samahaFixture()),
     language: language,
   );
   addTearDown(controller.dispose);
@@ -131,73 +136,55 @@ Future<void> pumpPage(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  final harness = SamahaTestSession();
+  addTearDown(harness.dispose);
   await tester.pumpWidget(
-    MaterialApp(
-      builder:
-          (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(scale)),
-            child: child!,
-          ),
-      home: page,
+    harness.wrap(
+      MaterialApp(
+        builder:
+            (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+        home: page,
+      ),
     ),
   );
   await tester.pumpAndSettle();
 }
 
-// The directory is now the last lazy sliver, not permanently visible at the
-// top. Exercise the real scroll before every Home action, including returning
-// to the language control after a directory route is popped.
-Future<void> revealHome(WidgetTester tester, Finder target) async {
-  final scrollable =
-      find
-          .descendant(
-            of: find.byKey(const PageStorageKey('legal-home-scroll')),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-  tester.state<ScrollableState>(scrollable).position.jumpTo(0);
-  await tester.pumpAndSettle();
-  await tester.scrollUntilVisible(
-    target,
-    450,
-    scrollable: scrollable,
-    maxScrolls: 40,
+Future<SamahaController> pumpStandaloneDirectory(
+  WidgetTester tester, {
+  String language = 'en',
+  Size size = const Size(390, 844),
+  double scale = 1,
+}) async {
+  final controller = await loadedController(language: language);
+  await pumpPage(
+    tester,
+    Scaffold(
+      body: SingleChildScrollView(
+        child: SamahaHomeSection(controller: controller),
+      ),
+    ),
+    size: size,
+    scale: scale,
   );
-  await tester.pumpAndSettle();
+  return controller;
 }
 
 void main() {
-  testWidgets(
-    'home directory remains usable while all operational API reads fail',
-    (tester) async {
-      await pumpHome(tester, operationalOffline: true);
-      expect(find.byType(SamahaCompanyCard), findsNWidgets(5));
-      expect(find.textContaining('Operational services offline'), findsWidgets);
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('samaha-company-company_legal')),
-      );
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('samaha-company-company_legal')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('samaha-company-company_legal')),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('samaha-company-profile-company_legal')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('samaha-entry-team_ac6ff7a2d5ac93')),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('Home omits the Samaha directory when API reads fail', (
+    tester,
+  ) async {
+    await pumpHome(tester, operationalOffline: true);
+    expect(find.byType(SamahaCompanyCard), findsNothing);
+    expect(find.byKey(const ValueKey('samaha-home-section')), findsNothing);
+    expect(find.textContaining('Operational services offline'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('reviewed phone and email actions preserve their exact targets', (
     tester,
   ) async {
@@ -229,15 +216,31 @@ void main() {
     expect(opened.map((uri) => uri.scheme).toSet(), {'mailto', 'tel'});
   });
   testWidgets(
-    'plain Arabic home headings inherit the bundled font, not a web fallback',
+    'Home omits Samaha release status after removing its directory section',
+    (tester) async {
+      await pumpHome(tester, samahaUnpublished: true);
+      expect(find.byType(SamahaCompanyCard), findsNothing);
+      expect(
+        find.text(const SamahaStrings('en').unpublishedTitle),
+        findsNothing,
+      );
+      expect(
+        find.text(const SamahaStrings('en').unpublishedHelp),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Arabic Home keeps localized content without directory headings',
     (tester) async {
       await pumpHome(tester, language: 'ar');
-      final heading = tester.element(find.text('الشركات والأقسام'));
-      expect(DefaultTextStyle.of(heading).style.fontFamily, 'DirectoryArabic');
-      final label = tester.element(
-        find.text(const SamahaStrings('ar').offlineDirectory),
+      expect(find.text('الشركات والأقسام'), findsNothing);
+      expect(
+        find.text(const SamahaStrings('ar').publicDirectory),
+        findsNothing,
       );
-      expect(DefaultTextStyle.of(label).style.fontFamily, 'DirectoryArabic');
       // Original Home typography is restored; Arabic still uses its bundled font.
       final operational = tester.element(find.text('الخدمات القانونية'));
       expect(Directionality.of(operational), TextDirection.rtl);
@@ -248,42 +251,18 @@ void main() {
     },
   );
   testWidgets(
-    'original Home content precedes the single bottom company section',
+    'Home ends after the operational lawyer catalogue',
     (tester) async {
       await pumpHome(tester);
       expect(find.byType(HomePage), findsOneWidget);
-      expect(find.text('Companies & divisions'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('samaha-company-company_legal')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('samaha-company-company_translation')),
-        findsOneWidget,
-      );
-      final section =
-          tester
-              .getTopLeft(find.byKey(const ValueKey('samaha-home-section')))
-              .dy;
+      expect(find.text('Companies & divisions'), findsNothing);
+      expect(find.byKey(const ValueKey('samaha-home-section')), findsNothing);
+      expect(find.byType(SamahaCompanyCard), findsNothing);
       final promotion =
           tester
               .getTopLeft(find.byKey(const ValueKey('legal-home-promotion')))
               .dy;
-      expect(section, greaterThan(promotion));
-      expect(
-        section,
-        greaterThan(
-          tester.getBottomLeft(find.text('No services available yet.')).dy,
-        ),
-      );
-      expect(
-        tester
-            .getTopLeft(
-              find.byKey(const ValueKey('samaha-company-company_legal')),
-            )
-            .dy,
-        greaterThan(promotion),
-      );
+      expect(promotion, greaterThanOrEqualTo(0));
       expect(find.text('Find Best Lawyers with us'), findsOneWidget);
       expect(find.byType(LegalServiceCategories), findsOneWidget);
       expect(find.text('Legal Services'), findsOneWidget);
@@ -293,9 +272,9 @@ void main() {
     },
   );
   testWidgets(
-    'company cards open original-app routes and back returns to home',
+    'standalone company cards open details and return to the directory',
     (tester) async {
-      await pumpHome(tester);
+      await pumpStandaloneDirectory(tester);
       await tester.ensureVisible(
         find.byKey(const ValueKey('samaha-company-company_legal')),
       );
@@ -313,16 +292,15 @@ void main() {
       expect(find.text('Company enquiries'), findsOneWidget);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      expect(find.byType(HomePage), findsOneWidget);
-      await revealHome(tester, find.text('Legal Services'));
-      expect(find.text('Legal Services'), findsOneWidget);
+      expect(find.byType(SamahaHomeSection), findsOneWidget);
+      expect(find.text('Companies & divisions'), findsOneWidget);
     },
   );
   testWidgets('umbrella group and all five divisions are navigable', (
     tester,
   ) async {
-    await pumpHome(tester);
-    await revealHome(tester, find.text('About the group'));
+    await pumpStandaloneDirectory(tester);
+    await tester.ensureVisible(find.text('About the group'));
     await tester.tap(find.text('About the group'));
     await tester.pumpAndSettle();
     expect(find.text('Samaha Group'), findsWidgets);
@@ -373,8 +351,7 @@ void main() {
   testWidgets(
     'language changes RTL/LTR inside the feature and persist through navigation',
     (tester) async {
-      await pumpHome(tester);
-      await revealHome(tester, find.byKey(const ValueKey('samaha-language')));
+      final controller = await pumpStandaloneDirectory(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('samaha-language')));
       await tester.pumpAndSettle();
@@ -383,10 +360,7 @@ void main() {
         Directionality.of(tester.element(find.text('الشركات والأقسام'))),
         TextDirection.rtl,
       );
-      expect(
-        Directionality.of(tester.element(find.text('الخدمات القانونية'))),
-        TextDirection.rtl,
-      );
+      expect(controller.language, 'ar');
       await tester.ensureVisible(
         find.byKey(const ValueKey('samaha-company-company_legal')),
       );
@@ -399,7 +373,9 @@ void main() {
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(find.text('الشركات والأقسام'), findsOneWidget);
-      await revealHome(tester, find.byKey(const ValueKey('samaha-language')));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('samaha-language')),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('samaha-language')));
       await tester.pumpAndSettle();
@@ -427,7 +403,16 @@ void main() {
             'company_legal',
             entryId: 'team_3fdf7ddc2692ca',
           )!;
-      expect((image.image as AssetImage).assetName, source.assetPath);
+      expect(
+        (image.image as NetworkImage).url,
+        source.imageUrl(samahaTestSupabaseUrl),
+      );
+      expect(
+        (image.image as NetworkImage).url,
+        startsWith(
+          '$samahaTestSupabaseUrl/storage/v1/object/public/samaha-directory-media/',
+        ),
+      );
       expect(source.isPermitted, isFalse);
       expect(source.isSourceReference, isTrue);
       expect(find.text('المكتب كما ورد في المصدر'), findsNothing);
@@ -543,7 +528,7 @@ void main() {
       var calls = 0;
       final controller = SamahaController(
         language: 'ar',
-        loader: () {
+        loader: ({bool forceRefresh = false}) {
           calls++;
           if (calls == 1) return pending.future;
           return Future.value(
@@ -581,14 +566,10 @@ void main() {
       );
     },
   );
-  testWidgets('wide home shows every division without horizontal hiding', (
+  testWidgets('wide standalone directory shows every division without hiding', (
     tester,
   ) async {
-    await pumpHome(tester, size: const Size(1440, 1000));
-    await revealHome(
-      tester,
-      find.byKey(const ValueKey('samaha-company-company_legal')),
-    );
+    await pumpStandaloneDirectory(tester, size: const Size(1440, 1000));
     for (final id in [
       'company_legal',
       'company_debt',
@@ -604,7 +585,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
   testWidgets(
-    'narrow Arabic home and detail tolerate large accessibility text',
+    'narrow Arabic Home omits the directory section at large text',
     (tester) async {
       await pumpHome(
         tester,
@@ -612,17 +593,8 @@ void main() {
         language: 'ar',
         scale: 2,
       );
-      await revealHome(tester, find.text('الشركات والأقسام'));
-      expect(find.text('الشركات والأقسام'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      final company = find.byKey(
-        const ValueKey('samaha-company-company_legal'),
-      );
-      await tester.ensureVisible(company);
-      await tester.pumpAndSettle();
-      await tester.tap(company);
-      await tester.pumpAndSettle();
-      expect(find.byType(SamahaDetailPage), findsOneWidget);
+      expect(find.text('الشركات والأقسام'), findsNothing);
+      expect(find.byKey(const ValueKey('samaha-home-section')), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -631,7 +603,7 @@ void main() {
   ) async {
     final semantics = tester.ensureSemantics();
     try {
-      await pumpHome(tester);
+      await pumpStandaloneDirectory(tester);
       await tester.ensureVisible(
         find.byKey(const ValueKey('samaha-company-company_legal')),
       );
@@ -737,8 +709,7 @@ void main() {
         (grid.delegate as SliverChildBuilderDelegate).estimatedChildCount,
         21,
       );
-      // One-column cards are recycled outside the viewport. Check the final
-      // old card and the new card by scrolling, not by requiring both mounted.
+      // Cards are recycled outside the viewport; check both pages by scrolling.
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('home-lawyer-lawyer-19')),
         -200,
@@ -763,14 +734,13 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-  testWidgets('every approved division card opens its own detail', (
+  testWidgets('every standalone division card opens its own detail', (
     tester,
   ) async {
-    await pumpHome(tester, size: const Size(1440, 1000));
+    await pumpStandaloneDirectory(tester, size: const Size(1440, 1000));
     final catalog = SamahaCatalog.fromJson(samahaFixture());
     for (final company in catalog.divisions) {
-      await revealHome(
-        tester,
+      await tester.ensureVisible(
         find.byKey(ValueKey('samaha-company-${company.id}')),
       );
       await tester.tap(find.byKey(ValueKey('samaha-company-${company.id}')));
@@ -782,9 +752,9 @@ void main() {
     }
   });
   testWidgets(
-    'homepage services, team and location shortcuts navigate naturally',
+    'standalone directory shortcuts navigate naturally',
     (tester) async {
-      await pumpHome(tester);
+      await pumpStandaloneDirectory(tester);
       for (final kind in [
         SamahaEntryKind.service,
         SamahaEntryKind.person,

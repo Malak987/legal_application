@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../config/app_brand_config.dart';
 import '../../config/supabase_config.dart';
 import '../../constants/colors.dart';
 import '../../state/session_scope.dart';
+import '../../widgets/custombtn.dart';
+import '../../widgets/customtextfield.dart';
 import '../home/homescreen.dart';
-import 'login_screen.dart';
-import 'registration_validation.dart';
+import '../settings/views/privacyandpolicy.dart';
+import '../settings/views/termsofservices.dart';
 
 class SignUpScreen extends StatefulWidget {
   const SignUpScreen({super.key});
@@ -15,362 +19,336 @@ class SignUpScreen extends StatefulWidget {
 }
 
 class _SignUpScreenState extends State<SignUpScreen> {
-  final _form = GlobalKey<FormState>();
-  final _name = TextEditingController();
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-  final _confirmation = TextEditingController();
-  bool _obscurePassword = true;
-  bool _obscureConfirmation = true;
-  bool _loading = false;
-  String? _message;
-  bool get _arabic => Localizations.localeOf(context).languageCode == 'ar';
-  String _t(String ar, String en) => _arabic ? ar : en;
-  bool _messageIsSuccess = false;
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
+  final TextEditingController _confirmController = TextEditingController();
+  bool _acceptedTerms = false;
+  bool _isLoading = false;
+  String? _error;
 
   @override
   void dispose() {
-    _name.dispose();
-    _email.dispose();
-    _password.dispose();
-    _confirmation.dispose();
+    _nameController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    _confirmController.dispose();
     super.dispose();
   }
 
   Future<void> _handleSignup() async {
-    if (_loading ||
-        !SupabaseConfig.enableClientSignup ||
-        !_form.currentState!.validate()) {
+    final name = _nameController.text.trim();
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    final confirm = _confirmController.text;
+
+    if (name.length < 2 || email.isEmpty || password.isEmpty) {
+      _showMessage(
+        'Enter your full name (at least 2 characters), email and password.',
+      );
       return;
     }
-    setState(() {
-      _loading = true;
-      _message = null;
-      _messageIsSuccess = false;
-    });
-    final session = SessionScope.read(context);
-    final ready = await session.register(
-      name: _name.text.trim(),
-      email: _email.text.trim(),
-      password: _password.text,
-    );
-    if (!mounted) return;
-    setState(() => _loading = false);
-    if (ready) {
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute<void>(builder: (_) => HomePage()),
-        (_) => false,
+    if (!email.contains('@') || !email.contains('.')) {
+      _showMessage('Please enter a valid email address.');
+      return;
+    }
+    if (password.length < 8) {
+      _showMessage('Choose a password with at least 8 characters.');
+      return;
+    }
+    if (password != confirm) {
+      _showMessage('The passwords do not match.');
+      return;
+    }
+    if (!_acceptedTerms) {
+      _showMessage(
+        'Please accept the Terms of Service and Privacy Policy to continue.',
       );
       return;
     }
 
-    final code = session.registrationErrorCode;
-    final pending = code == 'email-confirmation-required';
+    FocusScope.of(context).unfocus();
     setState(() {
-      _messageIsSuccess = pending;
-      _message = switch (code) {
-        // Supabase may intentionally obfuscate an already-registered email.
-        'email-confirmation-required' => _t(
-          'إذا كان التسجيل متاحًا لهذا البريد، فتحقق من بريدك وأكمل التأكيد ثم سجّل الدخول.',
-          'If registration is available for this email, check your inbox, confirm your address, then sign in.',
-        ),
-        'email-already-in-use' => _t(
-          'قد يكون لهذا البريد حساب بالفعل. حاول تسجيل الدخول.',
-          'An account may already exist for this email. Try signing in.',
-        ),
-        'invalid-email' => _t(
-          'أدخل بريدًا إلكترونيًا صحيحًا.',
-          'Enter a valid email address.',
-        ),
-        'weak-password' => _t(
-          'اختر كلمة مرور أقوى.',
-          'Choose a stronger password.',
-        ),
-        'too-many-requests' => _t(
-          'محاولات كثيرة. انتظر قليلًا ثم حاول مجددًا.',
-          'Too many attempts. Wait a moment and try again.',
-        ),
-        'network-request-failed' => _t(
-          'تعذر الاتصال. تحقق من الإنترنت وحاول مجددًا.',
-          'Could not connect. Check your internet connection and try again.',
-        ),
-        'auth-redirect-not-configured' ||
-        'auth-not-configured' ||
-        'signup-not-enabled' => _t(
-          'التسجيل غير متاح حاليًا. يرجى المحاولة لاحقًا.',
-          'Registration is currently unavailable. Please try again later.',
-        ),
-        _ when session.registrationAccountCreated => _t(
-          'قد يكون الحساب قد أُنشئ، لكن تعذر إكمال الإعداد. حاول تسجيل الدخول لاحقًا أو تواصل مع الدعم، ولا تُعد التسجيل.',
-          'Your account may have been created, but setup could not be completed. Try signing in later or contact support; do not register again.',
-        ),
-        _ => _t(
-          'تعذر إنشاء الحساب. يرجى المحاولة لاحقًا.',
-          'Could not create the account. Please try again later.',
-        ),
-      };
+      _isLoading = true;
+      _error = null;
     });
+
+    final session = SessionScope.read(context);
+    final ok = await session.register(
+      name: name,
+      email: email,
+      password: password,
+    );
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (!ok) {
+      if (session.lastErrorCode == 'email-confirmation-required') {
+        TextInput.finishAutofillContext(shouldSave: true);
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Confirm your email'),
+            content: Text(
+              'Your account has been created. We sent a confirmation link to $email. '
+              'Open the link from your email, then sign in.',
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Back to Login'),
+              ),
+            ],
+          ),
+        );
+        if (mounted) Navigator.of(context).pop();
+        return;
+      }
+      final message = session.error ?? 'Registration failed. Please try again.';
+      setState(() => _error = message);
+      return;
+    }
+
+    TextInput.finishAutofillContext();
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute<void>(builder: (_) => HomePage()),
+      (route) => false,
+    );
+  }
+
+  void _showMessage(String message) {
+    setState(() => _error = message);
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _openLegal(Widget screen) {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => screen));
   }
 
   @override
   Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: _arabic ? TextDirection.rtl : TextDirection.ltr,
-      child: Scaffold(
-        backgroundColor: AppColors.buttonColor,
-        body: SafeArea(
+    final signupEnabled = SupabaseConfig.enableClientSignup;
+    final canSubmit = signupEnabled && _acceptedTerms && !_isLoading;
+
+    return Scaffold(
+      backgroundColor: AppBrandConfig.navy,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        foregroundColor: Colors.white,
+        elevation: 0,
+      ),
+      body: SafeArea(
+        top: false,
+        child: GestureDetector(
+          onTap: () => FocusScope.of(context).unfocus(),
           child: LayoutBuilder(
             builder: (context, constraints) {
               return SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 24,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(context).viewInsets.bottom + 24,
                 ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minHeight: (constraints.maxHeight - 48).clamp(
-                      0,
-                      double.infinity,
-                    ),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Text(
-                        'Legal Services App',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 28,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      Container(
-                        constraints: const BoxConstraints(maxWidth: 520),
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: Form(
-                          key: _form,
-                          autovalidateMode: AutovalidateMode.onUserInteraction,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                _t('إنشاء حساب', 'Create account'),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 24,
-                                  color: AppColors.buttonColor,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 20),
-                              if (!SupabaseConfig.enableClientSignup)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 16),
-                                  child: Text(
-                                    _t(
-                                      'التسجيل غير متاح حاليًا. يرجى المحاولة لاحقًا.',
-                                      'Registration is currently unavailable. Please try again later.',
-                                    ),
-                                    style: const TextStyle(
-                                      color: Colors.deepOrange,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              TextFormField(
-                                controller: _name,
-                                validator:
-                                    (value) => RegistrationValidation.name(
-                                      value,
-                                      arabic: _arabic,
-                                    ),
-                                textInputAction: TextInputAction.next,
-                                autofillHints: const [AutofillHints.name],
-                                decoration: InputDecoration(
-                                  labelText: _t('الاسم الكامل', 'Full name'),
-                                  prefixIcon: const Icon(Icons.person_outline),
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              TextFormField(
-                                controller: _email,
-                                validator:
-                                    (value) => RegistrationValidation.email(
-                                      value,
-                                      arabic: _arabic,
-                                    ),
-                                keyboardType: TextInputType.emailAddress,
-                                textInputAction: TextInputAction.next,
-                                autofillHints: const [AutofillHints.email],
-                                decoration: InputDecoration(
-                                  labelText: _t(
-                                    'البريد الإلكتروني',
-                                    'Email address',
-                                  ),
-                                  prefixIcon: const Icon(Icons.email_outlined),
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              TextFormField(
-                                controller: _password,
-                                validator:
-                                    (value) => RegistrationValidation.password(
-                                      value,
-                                      arabic: _arabic,
-                                    ),
-                                obscureText: _obscurePassword,
-                                textInputAction: TextInputAction.next,
-                                autofillHints: const [
-                                  AutofillHints.newPassword,
-                                ],
-                                decoration: InputDecoration(
-                                  labelText: _t('كلمة المرور', 'Password'),
-                                  prefixIcon: const Icon(Icons.lock_outline),
-                                  suffixIcon: IconButton(
-                                    tooltip:
-                                        _obscurePassword
-                                            ? _t(
-                                              'إظهار كلمة المرور',
-                                              'Show password',
-                                            )
-                                            : _t(
-                                              'إخفاء كلمة المرور',
-                                              'Hide password',
-                                            ),
-                                    onPressed:
-                                        () => setState(
-                                          () =>
-                                              _obscurePassword =
-                                                  !_obscurePassword,
-                                        ),
-                                    icon: Icon(
-                                      _obscurePassword
-                                          ? Icons.visibility_outlined
-                                          : Icons.visibility_off_outlined,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              TextFormField(
-                                controller: _confirmation,
-                                validator:
-                                    (value) =>
-                                        RegistrationValidation.confirmation(
-                                          value,
-                                          _password.text,
-                                          arabic: _arabic,
-                                        ),
-                                obscureText: _obscureConfirmation,
-                                onFieldSubmitted: (_) => _handleSignup(),
-                                decoration: InputDecoration(
-                                  labelText: _t(
-                                    'تأكيد كلمة المرور',
-                                    'Confirm password',
-                                  ),
-                                  prefixIcon: const Icon(Icons.lock_outline),
-                                  suffixIcon: IconButton(
-                                    tooltip:
-                                        _obscureConfirmation
-                                            ? _t(
-                                              'إظهار التأكيد',
-                                              'Show confirmation',
-                                            )
-                                            : _t(
-                                              'إخفاء التأكيد',
-                                              'Hide confirmation',
-                                            ),
-                                    onPressed:
-                                        () => setState(
-                                          () =>
-                                              _obscureConfirmation =
-                                                  !_obscureConfirmation,
-                                        ),
-                                    icon: Icon(
-                                      _obscureConfirmation
-                                          ? Icons.visibility_outlined
-                                          : Icons.visibility_off_outlined,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 20),
-                              if (_message != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: Text(
-                                    _message!,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color:
-                                          _messageIsSuccess
-                                              ? Colors.green.shade800
-                                              : Colors.red.shade800,
-                                    ),
-                                  ),
-                                ),
-                              SizedBox(
-                                height: 48,
-                                child: ElevatedButton(
-                                  onPressed:
-                                      _loading ||
-                                              !SupabaseConfig.enableClientSignup
-                                          ? null
-                                          : _handleSignup,
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppColors.buttonColor,
-                                    foregroundColor: Colors.white,
-                                  ),
-                                  child:
-                                      _loading
-                                          ? const SizedBox(
-                                            height: 22,
-                                            width: 22,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                          : Text(
-                                            _t(
-                                              'إنشاء الحساب',
-                                              'Create account',
-                                            ),
-                                          ),
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              TextButton(
-                                onPressed:
-                                    _loading
-                                        ? null
-                                        : () {
-                                          Navigator.pushReplacement(
-                                            context,
-                                            MaterialPageRoute<void>(
-                                              builder:
-                                                  (_) => const LoginScreen(),
-                                            ),
-                                          );
-                                        },
-                                child: Text(
-                                  _t(
-                                    'لديك حساب؟ سجّل الدخول',
-                                    'Already have an account? Sign in',
-                                  ),
-                                ),
-                              ),
-                            ],
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: Column(
+                      children: [
+                        const Text(
+                          AppBrandConfig.appNameEn,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 26,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Create a client account',
+                          style: TextStyle(
+                            color: AppBrandConfig.gold,
+                            fontSize: 14,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.symmetric(horizontal: 16),
+                          padding: const EdgeInsets.fromLTRB(20, 22, 20, 16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          child: AutofillGroup(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const Text(
+                                  'Sign Up',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.buttonColor,
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                if (!signupEnabled)
+                                  const Padding(
+                                    padding: EdgeInsets.only(bottom: 12),
+                                    child: Text(
+                                      'Client registration is temporarily unavailable. Please contact info@samaha-legal.com.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Colors.deepOrange,
+                                      ),
+                                    ),
+                                  ),
+                                CustomTextField(
+                                  controller: _nameController,
+                                  label: 'Full name',
+                                  icon: Icons.person_outline,
+                                  autofillHints: const [AutofillHints.name],
+                                  textInputAction: TextInputAction.next,
+                                ),
+                                CustomTextField(
+                                  controller: _emailController,
+                                  label: 'Email',
+                                  icon: Icons.email_outlined,
+                                  keyboardType: TextInputType.emailAddress,
+                                  autofillHints: const [AutofillHints.email],
+                                  textInputAction: TextInputAction.next,
+                                ),
+                                CustomTextField(
+                                  controller: _passwordController,
+                                  label: 'Password (min. 8 characters)',
+                                  icon: Icons.lock_outline,
+                                  obscureText: true,
+                                  autofillHints: const [
+                                    AutofillHints.newPassword,
+                                  ],
+                                  textInputAction: TextInputAction.next,
+                                ),
+                                CustomTextField(
+                                  controller: _confirmController,
+                                  label: 'Confirm Password',
+                                  icon: Icons.lock_outline,
+                                  obscureText: true,
+                                  autofillHints: const [
+                                    AutofillHints.newPassword,
+                                  ],
+                                  textInputAction: TextInputAction.done,
+                                  onSubmitted: (_) {
+                                    if (canSubmit) _handleSignup();
+                                  },
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Checkbox(
+                                      value: _acceptedTerms,
+                                      onChanged: (value) => setState(
+                                        () =>
+                                            _acceptedTerms = value ?? false,
+                                      ),
+                                      activeColor: AppColors.buttonColor,
+                                    ),
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(top: 8),
+                                        child: Wrap(
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            const Text('I agree to the '),
+                                            InkWell(
+                                              onTap: () => _openLegal(
+                                                const TermsOfServices(),
+                                              ),
+                                              child: const Text(
+                                                'Terms of Service',
+                                                style: TextStyle(
+                                                  color:
+                                                      AppColors.buttonColor,
+                                                  fontWeight: FontWeight.w700,
+                                                  decoration:
+                                                      TextDecoration.underline,
+                                                ),
+                                              ),
+                                            ),
+                                            const Text(' and '),
+                                            InkWell(
+                                              onTap: () => _openLegal(
+                                                const PrivacyandPolicy(),
+                                              ),
+                                              child: const Text(
+                                                'Privacy Policy',
+                                                style: TextStyle(
+                                                  color:
+                                                      AppColors.buttonColor,
+                                                  fontWeight: FontWeight.w700,
+                                                  decoration:
+                                                      TextDecoration.underline,
+                                                ),
+                                              ),
+                                            ),
+                                            const Text('.'),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (_error != null) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    _error!,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: Colors.redAccent,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 8),
+                                CustomButton(
+                                  text: _isLoading
+                                      ? 'Creating account...'
+                                      : 'Create Account',
+                                  onTap: canSubmit ? _handleSignup : null,
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  alignment: WrapAlignment.center,
+                                  crossAxisAlignment:
+                                      WrapCrossAlignment.center,
+                                  children: [
+                                    const Text('Already have an account?'),
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.of(context).pop(),
+                                      child: const Text(
+                                        'Login',
+                                        style: TextStyle(
+                                          color: Color(0xFF1A73E8),
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );

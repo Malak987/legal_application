@@ -39,33 +39,19 @@ SessionController createSupabaseSession(
   SupabaseClientConfig config, {
   http.Client? httpClient,
   AuthSessionStore? sessionStore,
-  PkceVerifierStore? pkceStore,
   UserCacheService? userCache,
   Stream<Uri>? recoveryLinkStream,
-  // Test seams. Production leaves these null so the compiled Dart defines
-  // (`SUPABASE_AUTH_REDIRECT_URL`, `ENABLE_CLIENT_SIGNUP`) decide.
-  String? authRedirectUrl,
-  bool? allowClientSignup,
 }) {
   final gateway = SupabaseAuthGateway(
     config: config,
     client: httpClient,
     sessionStore: sessionStore,
-    pkceStore: pkceStore,
-    authRedirectUrl: authRedirectUrl,
-    allowClientSignup: allowClientSignup,
   );
   final api = ApiClient(
     config: config,
     client: httpClient,
     idTokenProvider: () => gateway.getAccessToken(),
-    // The rejected token is handed back to the session so two concurrent 401s
-    // rotate the refresh token once instead of signing the user out.
-    forceRefreshTokenProvider:
-        (staleToken) => gateway.getAccessToken(
-          forceRefresh: true,
-          staleToken: staleToken,
-        ),
+    forceRefreshTokenProvider: () => gateway.getAccessToken(forceRefresh: true),
     currentUidProvider: () => gateway.currentUser?.uid,
   );
   return SessionController(

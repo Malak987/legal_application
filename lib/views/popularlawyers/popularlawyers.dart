@@ -4,10 +4,10 @@ import 'package:flutter/material.dart';
 
 import '../../constants/colors.dart';
 import '../../models/product_model.dart';
+import '../../widgets/user_initials_avatar.dart';
 import '../../services/api_client.dart';
 import '../../services/app_repository.dart';
 import '../../state/session_scope.dart';
-import '../../utils/app_localizations.dart';
 import '../../widgets/detailstext1.dart';
 import '../home/details.dart';
 
@@ -138,14 +138,6 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final loc = AppLocalizations.of(context);
-    final displayTitle =
-        widget.onlyTop
-            ? loc.topLawyers
-            : (widget.title == 'Popular Lawyers'
-                ? loc.popularLawyers
-                : widget.title);
-
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -153,7 +145,7 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
           child: Column(
             children: [
               const SizedBox(height: 12),
-              CustomAppBar(text: displayTitle, text1: ''),
+              CustomAppBar(text: widget.title, text1: ''),
               const SizedBox(height: 12),
               Expanded(child: _buildBody()),
             ],
@@ -178,14 +170,10 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
     if (_lawyers.isEmpty) {
       return _Status(
         icon: Icons.search_off,
-        title:
-            widget.onlyTop
-                ? 'No top-rated lawyers yet'
-                : 'No lawyers listed yet',
-        detail:
-            widget.onlyTop
-                ? 'Lawyers marked as top-rated by an administrator will appear here.'
-                : 'Lawyers added by an administrator will appear here.',
+        title: widget.onlyTop ? 'No top-rated lawyers yet' : 'No lawyers listed yet',
+        detail: widget.onlyTop
+            ? 'Lawyers marked as top-rated by an administrator will appear here.'
+            : 'Lawyers added by an administrator will appear here.',
       );
     }
 
@@ -204,11 +192,10 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder:
-                      (_) => LegalServiceDetailsScreen(
-                        lawyer: lawyer,
-                        lawyerId: lawyer.id,
-                      ),
+                  builder: (_) => LegalServiceDetailsScreen(
+                    lawyer: lawyer,
+                    lawyerId: lawyer.id,
+                  ),
                 ),
               );
             },
@@ -231,7 +218,10 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
                         width: 110,
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(8),
-                          child: _LawyerPhoto(path: lawyer.imagePath),
+                          child: PublicInitialsPortrait(
+                            name: lawyer.name,
+                            rawImage: lawyer.imagePath,
+                          ),
                         ),
                       ),
                     ),
@@ -246,11 +236,7 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
                           const SizedBox(height: 6),
                           Row(
                             children: [
-                              const Icon(
-                                Icons.star,
-                                color: Colors.amber,
-                                size: 18,
-                              ),
+                              const Icon(Icons.star, color: Colors.amber, size: 18),
                               Text(
                                 (lawyer.rating ?? 0) > 0
                                     ? lawyer.rating!.toStringAsFixed(1)
@@ -289,10 +275,9 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text1(
-                          text1:
-                              lawyer.price.isEmpty
-                                  ? 'Contact for pricing'
-                                  : lawyer.price,
+                          text1: lawyer.price.isEmpty
+                              ? 'Contact for pricing'
+                              : lawyer.price,
                         ),
                         const SizedBox(height: 8),
                         Row(
@@ -301,17 +286,13 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
                               backgroundColor: Colors.purple.shade50,
                               child: IconButton(
                                 tooltip: 'Message lawyer',
-                                icon: const Icon(
-                                  Icons.message,
-                                  color: Colors.purple,
+                                icon: const Icon(Icons.message, color: Colors.purple),
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const ChatScreen(),
+                                  ),
                                 ),
-                                onPressed:
-                                    () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => const ChatScreen(),
-                                      ),
-                                    ),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -319,17 +300,13 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
                               backgroundColor: Colors.green.shade50,
                               child: IconButton(
                                 tooltip: 'Contact lawyer',
-                                icon: const Icon(
-                                  Icons.phone,
-                                  color: Colors.green,
+                                icon: const Icon(Icons.phone, color: Colors.green),
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const ChatScreen(),
+                                  ),
                                 ),
-                                onPressed:
-                                    () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => const ChatScreen(),
-                                      ),
-                                    ),
                               ),
                             ),
                           ],
@@ -359,10 +336,7 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(_loadMoreError!, textAlign: TextAlign.center),
-            TextButton(
-              onPressed: _loadMore,
-              child: const Text('Retry loading more'),
-            ),
+            TextButton(onPressed: _loadMore, child: const Text('Retry loading more')),
           ],
         ),
       );
@@ -375,42 +349,7 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
       ),
     );
   }
-}
 
-/// Lawyer photo with a bundled fallback.
-///
-/// The `image` field is a remote URL for real records and a bundled path for
-/// the older seeded data, so both forms are accepted.
-class _LawyerPhoto extends StatelessWidget {
-  const _LawyerPhoto({required this.path});
-
-  final String path;
-
-  @override
-  Widget build(BuildContext context) {
-    final fallback = Image.asset(
-      'images/lawyer2.png',
-      fit: BoxFit.cover,
-      errorBuilder:
-          (_, __, ___) => Container(
-            color: AppColors.bgColor,
-            child: const Icon(Icons.person, color: AppColors.text3Color),
-          ),
-    );
-    if (path.isEmpty) return fallback;
-    if (path.startsWith('http')) {
-      return Image.network(
-        path,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => fallback,
-      );
-    }
-    return Image.asset(
-      path,
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => fallback,
-    );
-  }
 }
 
 class _Status extends StatelessWidget {
@@ -445,7 +384,8 @@ class _Status extends StatelessWidget {
             Text(
               detail,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: AppColors.text2Color),
+              style:
+                  const TextStyle(fontSize: 13, color: AppColors.text2Color),
             ),
             if (onRetry != null) ...[
               const SizedBox(height: 12),

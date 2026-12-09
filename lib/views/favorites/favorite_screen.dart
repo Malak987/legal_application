@@ -6,6 +6,7 @@ import '../../services/app_repository.dart';
 import '../../state/session_scope.dart';
 import '../../widgets/customapp_bar.dart';
 import '../../widgets/detailstext1.dart';
+import '../../widgets/user_initials_avatar.dart';
 
 /// The signed-in user's favorite lawyers, from the legacy API or (when
 /// explicitly enabled) owner-scoped Supabase favorites joined to public lawyer
@@ -151,8 +152,9 @@ class FavoriteScreenState extends State<FavoriteScreen>
                                           child: ClipRRect(
                                             borderRadius:
                                                 BorderRadius.circular(8),
-                                            child: _LawyerImage(
-                                              path: entry.lawyer.imagePath,
+                                            child: PublicInitialsPortrait(
+                                              name: entry.lawyer.name,
+                                              rawImage: entry.lawyer.imagePath,
                                             ),
                                           ),
                                         ),
@@ -223,43 +225,6 @@ class FavoriteScreenState extends State<FavoriteScreen>
           ),
         ),
       ),
-    );
-  }
-}
-
-/// A lawyer photo from the backend, with a bundled fallback.
-///
-/// `Product.imagePath` holds whatever the `lawyers` document stores: a remote
-/// URL for real records, or a bundled path for the older seeded data. Both are
-/// handled, and a broken value falls back to the bundled portrait.
-class _LawyerImage extends StatelessWidget {
-  const _LawyerImage({required this.path});
-
-  final String path;
-
-  @override
-  Widget build(BuildContext context) {
-    final fallback = Image.asset(
-      'images/lawyer2.png',
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => Container(
-        color: AppColors.bgColor,
-        child: const Icon(Icons.person, color: AppColors.text3Color),
-      ),
-    );
-
-    if (path.isEmpty) return fallback;
-    if (path.startsWith('http')) {
-      return Image.network(
-        path,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => fallback,
-      );
-    }
-    return Image.asset(
-      path,
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => fallback,
     );
   }
 }

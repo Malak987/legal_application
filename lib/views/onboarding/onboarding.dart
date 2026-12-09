@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
-import 'package:legalserviceapp/constants/colors.dart';
-import 'package:legalserviceapp/views/authentication/login_screen.dart';
+
+import '../../config/app_brand_config.dart';
+import '../../constants/colors.dart';
+import '../authentication/login_screen.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -12,114 +16,187 @@ class OnboardingScreen extends StatefulWidget {
 class OnboardingScreenState extends State<OnboardingScreen> {
   final PageController _pageController = PageController();
   int _currentIndex = 0;
-  final List<Map<String, String>> onboardingData = [
-    {
+
+  static const List<Map<String, String>> _pages = <Map<String, String>>[
+    <String, String>{
       'image': 'images/o1.png',
-      'title': 'Expert Legal Advice',
-      'description': 'Get the best legal guidance from top professionals in the field.'
+      'title': 'Expert Legal Guidance',
+      'description':
+          'Explore Samaha Group divisions and registered platform lawyers in one place.',
     },
-    {
+    <String, String>{
       'image': 'images/o2.jpg',
-      'title': 'Quick and Easy Consultation',
-      'description': 'Book a consultation with just a few clicks and get instant support.'
+      'title': 'Simple Consultation Booking',
+      'description':
+          'Request consultations, follow your bookings, and stay updated on your cases.',
     },
-    {
+    <String, String>{
       'image': 'images/o3.jpg',
-      'title': 'Secure & Confidential',
-      'description': 'Your data and discussions are 100% secure and private with us.'
-    }
+      'title': 'Private & Confidential',
+      'description':
+          'Your messages and documents are protected with strict access controls.',
+    },
   ];
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _goToLogin() {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => const LoginScreen()),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.white,
-      body: Column(
-        children: [
-          Expanded(
-            child: PageView.builder(
-              controller: _pageController,
-              itemCount: onboardingData.length,
-              onPageChanged: (index) {
-                setState(() {
-                  _currentIndex = index;
-                });
-              },
-              itemBuilder: (context, index) {
-                return Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 350,
-                      height: 350,
-                      padding: EdgeInsets.all(1),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isCompactHeight = constraints.maxHeight < 560;
+            final imageSize = math.min(
+              300.0,
+              math.max(120.0, constraints.maxHeight * (isCompactHeight ? 0.5 : 0.42)),
+            );
+            final page = _pages[_currentIndex];
+            final isLast = _currentIndex == _pages.length - 1;
 
+            return Column(
+              children: [
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton(
+                    onPressed: _goToLogin,
+                    child: const Text(
+                      'Skip',
+                      style: TextStyle(
+                        color: AppColors.buttonColor,
+                        fontWeight: FontWeight.w600,
                       ),
-
-                      child: ClipOval(
-                        child: Image.asset(
-                          onboardingData[index]['image']!,
-                          fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const SizedBox(height: 8),
+                        ClipOval(
+                          child: Image.asset(
+                            page['image']!,
+                            width: imageSize,
+                            height: imageSize,
+                            fit: BoxFit.cover,
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 24),
+                        Text(
+                          page['title']!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 25,
+                            fontWeight: FontWeight.w700,
+                            color: AppBrandConfig.navy,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 460),
+                          child: Text(
+                            page['description']!,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 16,
+                              height: 1.5,
+                              color: Colors.grey[700],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(_pages.length, (index) {
+                            final selected = _currentIndex == index;
+                            return GestureDetector(
+                              onTap: () => setState(() => _currentIndex = index),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                ),
+                                width: selected ? 22 : 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(8),
+                                  color: selected
+                                      ? AppColors.buttonColor
+                                      : Colors.grey.shade400,
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                     ),
-                    SizedBox(height: 20),
-                    Text(
-                      onboardingData[index]['title']!,
-                      style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Colors.black87),
-                      textAlign: TextAlign.center,
-                    ),
-                    SizedBox(height: 10),
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 30),
-                      child: Text(
-                        onboardingData[index]['description']!,
-                        style: TextStyle(fontSize: 16, color: Colors.grey[700]),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(onboardingData.length, (index) {
-              return Container(
-                margin: EdgeInsets.symmetric(horizontal: 5.0),
-                width: _currentIndex == index ? 12.0 : 8.0,
-                height: _currentIndex == index ? 12.0 : 8.0,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _currentIndex == index ? AppColors.buttonColor : Colors.grey,
+                  ),
                 ),
-              );
-            }),
-          ),
-          SizedBox(height: 20),
-          Padding(
-            padding: const EdgeInsets.all(20.0),
-            child: _currentIndex == onboardingData.length - 1
-                ? ElevatedButton(
-              onPressed: () {
-                // Navigate to the next screen
-                Navigator.push(context, MaterialPageRoute(builder:(_)=>LoginScreen()));
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.buttonColor,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Row(
+                      children: [
+                        if (_currentIndex > 0) ...[
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(96, 48),
+                            ),
+                            onPressed: () =>
+                                setState(() => _currentIndex--),
+                            child: const Text('Back'),
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                        Expanded(
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppColors.buttonColor,
+                              minimumSize: const Size.fromHeight(48),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            onPressed: () {
+                              if (isLast) {
+                                _goToLogin();
+                              } else {
+                                setState(() => _currentIndex++);
+                              }
+                            },
+                            child: Text(
+                              isLast ? 'Get Started' : 'Next',
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                padding: EdgeInsets.symmetric(vertical: 15, horizontal: 30),
-              ),
-              child: Text("Get Started", style: TextStyle(fontSize: 18,color: Colors.white)),
-            )
-                : SizedBox.shrink(),
-          ),
-        ],
+              ],
+            );
+          },
+        ),
       ),
     );
   }

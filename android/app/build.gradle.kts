@@ -1,3 +1,5 @@
+
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -8,63 +10,192 @@ plugins {
 
 val legalAndroidApplicationId =
     providers.gradleProperty("legalAndroidApplicationId").orNull?.trim()
-        ?.takeIf { it.isNotEmpty() } ?: "com.example.legal_app"
+        ?.takeIf { it.isNotEmpty() } ?: "com.samaha.legal"
+
+// HTTPS Android App Link used only for web-dashboard lawyer invitations.
+// Native email confirmation / password recovery uses the separate
+// legalserviceapp://auth-callback intent-filter in AndroidManifest.xml; never
+// force the iOS com.samaha.legal:// scheme onto Android release builds.
 val authCallbackScheme =
     providers.gradleProperty("authCallbackScheme").orNull?.trim()
-        ?.takeIf { it.isNotEmpty() } ?: "unconfigured"
+        ?.takeIf { it.isNotEmpty() } ?: "https"
 val authCallbackHost =
     providers.gradleProperty("authCallbackHost").orNull?.trim()
-        ?.takeIf { it.isNotEmpty() } ?: "unconfigured"
+        ?.takeIf { it.isNotEmpty() } ?: "legal-dashboard-1.web.app"
+val authCallbackPath =
+    providers.gradleProperty("authCallbackPath").orNull?.trim()
+        ?.takeIf { it.isNotEmpty() } ?: "/auth/callback"
 
-// Release signing material. `android/key.properties` is git-ignored and is
-// supplied by the release engineer or by CI secrets; it must never be
-// committed. When it is absent release builds are strictly rejected.
-// Local builds may keep signing secrets outside the project.
-// CI (Codemagic) continues using android/key.properties by default.
-val localSigningPropertiesPath =
-    System.getenv("LEGAL_ANDROID_KEY_PROPERTIES")?.trim()?.takeIf { it.isNotEmpty() }
-val keystorePropertiesFile = localSigningPropertiesPath
-    ?.let { rootProject.file(it) }
-    ?: rootProject.file("key.properties")
-val keystoreProperties = Properties()
-if (keystorePropertiesFile.isFile) {
-    keystoreProperties.load(keystorePropertiesFile.inputStream())
+// Upload signing material comes from EITHER:
+//   1. CI environment: SAMAHA_UPLOAD_STORE_FILE, SAMAHA_UPLOAD_STORE_PASSWORD,
+//      SAMAHA_UPLOAD_KEY_ALIAS, SAMAHA_UPLOAD_KEY_PASSWORD (all four together);
+//   2. -PkeystorePropertiesFile=<path> (default: android/key.properties, git-ignored)
+//      with storeFile, storePassword, keyAlias, keyPassword. Relative storeFile
+//      paths resolve against the properties file's directory.
+// Generate/inspect an operator-controlled key with:
+//   legal_app/tool/prepare_android_release.sh --generate-upload-keystore ...
+data class UploadSigningMaterial(
+    val storeFile: File,
+    val storePassword: String,
+    val keyAlias: String,
+    val keyPassword: String,
+)
+
+fun envSecret(name: String): String? =
+    providers.environmentVariable(name).orNull?.takeIf { it.isNotEmpty() }
+
+fun loadUploadSigningMaterial(): UploadSigningMaterial? {
+    val envStoreFile =
+        envSecret("SAMAHA_UPLOAD_STORE_FILE")?.trim()?.takeIf { it.isNotEmpty() }
+    val envStorePassword = envSecret("SAMAHA_UPLOAD_STORE_PASSWORD")
+    val envKeyAlias =
+        envSecret("SAMAHA_UPLOAD_KEY_ALIAS")?.trim()?.takeIf { it.isNotEmpty() }
+    val envKeyPassword = envSecret("SAMAHA_UPLOAD_KEY_PASSWORD")
+
+    val anyEnv =
+        listOf(envStoreFile, envStorePassword, envKeyAlias, envKeyPassword)
+            .any { it != null }
+
+    if (anyEnv) {
+        check(
+            envStoreFile != null &&
+                    envStorePassword != null &&
+                    envKeyAlias != null &&
+                    envKeyPassword != null
+        ) {
+            "Incomplete SAMAHA_UPLOAD_* environment: set SAMAHA_UPLOAD_STORE_FILE, " +
+                    "SAMAHA_UPLOAD_STORE_PASSWORD, SAMAHA_UPLOAD_KEY_ALIAS, and " +
+                    "SAMAHA_UPLOAD_KEY_PASSWORD together (never a debug keystore)."
+        }
+
+        return UploadSigningMaterial(
+            file(envStoreFile),
+            envStorePassword,
+            envKeyAlias,
+            envKeyPassword,
+        )
+    }
+
+    val propertiesPath =
+        providers.gradleProperty("keystorePropertiesFile").orNull?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+    val propertiesFile =
+        propertiesPath?.let { file(it) } ?: rootProject.file("key.properties")
+
+    if (!propertiesFile.isFile) return null
+
+    val props = Properties()
+    propertiesFile.inputStream().use { props.load(it) }
+
+    val rawStoreFile = props.getProperty("storeFile")?.trim().orEmpty()
+    val storePassword =
+        props.getProperty("storePassword")?.takeIf { it.isNotEmpty() }
+    val keyAlias =
+        props.getProperty("keyAlias")?.trim()?.takeIf { it.isNotEmpty() }
+    val keyPassword =
+        props.getProperty("keyPassword")?.takeIf { it.isNotEmpty() }
+
+    check(
+        rawStoreFile.isNotEmpty() &&
+                storePassword != null &&
+                keyAlias != null &&
+                keyPassword != null
+    ) {
+        "${propertiesFile.name} must define non-empty storeFile, storePassword, keyAlias, and keyPassword."
+    }
+
+    val storeCandidate = File(rawStoreFile)
+
+    val resolvedStore =
+        if (storeCandidate.isAbsolute) {
+            storeCandidate
+        } else {
+            File(propertiesFile.absoluteFile.parentFile, rawStoreFile)
+        }
+
+    return UploadSigningMaterial(
+        resolvedStore,
+        storePassword,
+        keyAlias,
+        keyPassword,
+    )
 }
-val hasReleaseSigningConfig = keystorePropertiesFile.isFile
 
-val storeFileVal = keystoreProperties["storeFile"]?.toString()?.trim()
-val storePasswordVal = keystoreProperties["storePassword"]?.toString()
-val keyAliasVal = keystoreProperties["keyAlias"]?.toString()?.trim()
-val keyPasswordVal = keystoreProperties["keyPassword"]?.toString()
+fun isDebugKeystore(candidate: File): Boolean {
+    val canonical = candidate.canonicalPath.replace('\\', '/')
 
-gradle.taskGraph.whenReady {
-    val hasReleaseTask = allTasks.any { task ->
-        task.name.contains("release", ignoreCase = true)
+    return candidate.name == "debug.keystore" ||
+            canonical.endsWith("/.android/debug.keystore") ||
+            canonical.contains("/.android/")
+}
+
+val uploadSigning = loadUploadSigningMaterial()
+
+if (uploadSigning != null) {
+    check(!isDebugKeystore(uploadSigning.storeFile)) {
+        "Refusing Android debug keystore for Samaha upload signing: ${uploadSigning.storeFile}"
     }
-    if (hasReleaseTask) {
-        check(legalAndroidApplicationId == "com.samaha.legal") {
-            "Release builds require legalAndroidApplicationId to be exactly 'com.samaha.legal' (found: '$legalAndroidApplicationId')."
-        }
-        check(authCallbackScheme != "unconfigured" && authCallbackHost != "unconfigured") {
-            "Set -PauthCallbackScheme and -PauthCallbackHost to the approved callback URI components."
-        }
-        check(keystorePropertiesFile.isFile) {
-            "ERROR: android/key.properties was not found or is not a file. Release builds require release signing configuration."
-        }
 
-        check(!storeFileVal.isNullOrEmpty() && !storePasswordVal.isNullOrBlank() && !keyAliasVal.isNullOrEmpty() && !keyPasswordVal.isNullOrBlank()) {
-            "ERROR: key.properties is missing one or more required properties: storeFile, storePassword, keyAlias, keyPassword."
-        }
-        // storeFileVal is confirmed non-null/non-empty by the check above.
-        val resolvedStoreFile = rootProject.file(storeFileVal!!)
-        check(resolvedStoreFile.isFile) {
-            "ERROR: The keystore file specified in storeFile does not exist or is not a file: $resolvedStoreFile"
-        }
+    check(
+        uploadSigning.storePassword.length >= 12 &&
+                uploadSigning.keyPassword.length >= 12
+    ) {
+        "Upload keystore and key passwords must be at least 12 characters."
     }
+
+    check(
+        listOf(uploadSigning.storePassword, uploadSigning.keyPassword).none {
+            it.contains('\n') || it.contains('\r')
+        }
+    ) {
+        "Upload signing passwords must not contain CR/LF."
+    }
+}
+
+fun hasPlaceholderSecret(value: String): Boolean =
+    value.startsWith("__REPLACE_WITH_") && value.endsWith("__")
+
+fun validateReleaseSigningInputs() {
+    check(legalAndroidApplicationId == "com.samaha.legal") {
+        "Set -PlegalAndroidApplicationId to the operator-approved Android application ID."
+    }
+
+    check(
+        authCallbackScheme == "https" &&
+                Regex("^[a-z0-9.-]+\\.[a-z]{2,}$").matches(authCallbackHost) &&
+                authCallbackPath == "/auth/callback"
+    ) {
+        "Release App Link must use -PauthCallbackScheme=https, a valid verified " +
+                "-PauthCallbackHost (default legal-dashboard-1.web.app), and -PauthCallbackPath=/auth/callback."
+    }
+
+    val releaseSigning = checkNotNull(uploadSigning) {
+        "Release builds never fall back to debug or unsigned signing. Provide " +
+                "android/key.properties (see key.properties.template or " +
+                "legal_app/tool/prepare_android_release.sh), -PkeystorePropertiesFile=<path>, " +
+                "or all four SAMAHA_UPLOAD_* variables for the operator-approved upload key."
+    }
+
+    check(
+        !hasPlaceholderSecret(releaseSigning.storePassword) &&
+                !hasPlaceholderSecret(releaseSigning.keyPassword)
+    ) {
+        "Replace __REPLACE_WITH_*__ template placeholders before any release build."
+    }
+
+    check(releaseSigning.storeFile.isFile) {
+        "Upload keystore not found: ${releaseSigning.storeFile.absolutePath}"
+    }
+}
+
+// Eager fail-fast when a *release* task is named directly on the command line.
+if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }) {
+    validateReleaseSigningInputs()
 }
 
 android {
-    namespace = "com.example.legal_app"
+    namespace = legalAndroidApplicationId
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -78,10 +209,11 @@ android {
         applicationId = legalAndroidApplicationId
         manifestPlaceholders["authCallbackScheme"] = authCallbackScheme
         manifestPlaceholders["authCallbackHost"] = authCallbackHost
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        manifestPlaceholders["authCallbackPath"] = authCallbackPath
+
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
+
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
@@ -91,20 +223,23 @@ android {
     }
 
     signingConfigs {
-        if (hasReleaseSigningConfig) {
-            create("release") {
-                storeFile = rootProject.file(storeFileVal ?: "")
-                storePassword = storePasswordVal
-                keyAlias = keyAliasVal
-                keyPassword = keyPasswordVal
+        if (uploadSigning != null) {
+            create("upload") {
+                storeFile = uploadSigning.storeFile
+                storePassword = uploadSigning.storePassword
+                keyAlias = uploadSigning.keyAlias
+                keyPassword = uploadSigning.keyPassword
             }
         }
     }
 
     buildTypes {
         release {
-            if (hasReleaseSigningConfig) {
-                signingConfig = signingConfigs.getByName("release")
+            // Fail-closed: never sign release with debug keys. Any *Release*
+            // task without upload material fails in the guard above; an IDE
+            // sync without keys leaves release unsigned rather than debug-signed.
+            if (uploadSigning != null) {
+                signingConfig = signingConfigs.getByName("upload")
             }
         }
     }
@@ -118,4 +253,15 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Covers aggregate entry points such as `gradlew build`, `assemble`, or `bundle`
+// whose startParameter.taskNames do not contain "release" but whose execution
+// graph includes *Release* tasks. Runs before signing/packaging can proceed.
+tasks.configureEach {
+    if (name.contains("release", ignoreCase = true)) {
+        doFirst {
+            validateReleaseSigningInputs()
+        }
+    }
 }

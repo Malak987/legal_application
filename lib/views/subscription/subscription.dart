@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../../config/app_brand_config.dart';
 
 import '../../constants/colors.dart';
 import '../../services/api_client.dart';
@@ -7,8 +10,6 @@ import '../../widgets/customapp_bar.dart';
 import '../../widgets/custombtn.dart';
 import '../../widgets/detailstext1.dart';
 import '../../widgets/detailstext2.dart';
-import '../../utils/app_localizations.dart';
-import '../../utils/currency_formatter.dart';
 
 /// Subscription plans and membership backed by Supabase plan queries and
 /// caller-authorized subscription RPCs.
@@ -57,7 +58,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       }
       if (!mounted) return;
 
-      final activePlans = plans.where((p) => p['isActive'] != false).toList();
+      final activePlans =
+          plans.where((p) => p['isActive'] != false).toList();
       final displayPlans = activePlans.isNotEmpty ? activePlans : plans;
 
       String? initialSelected = _selectedPlanId;
@@ -99,26 +101,16 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     return title.isEmpty ? 'Plan' : title;
   }
 
-  static String _planPriceLabel(Map<String, dynamic> plan, String language) {
+  static String _planPriceLabel(Map<String, dynamic> plan) {
     final rawPrice = plan['price'];
     if (rawPrice is String && rawPrice.trim().isNotEmpty) {
-      return CurrencyFormatter.format(rawPrice, language: language);
+      return rawPrice.trim();
     }
-    final numPrice =
-        (rawPrice as num?)?.toDouble() ??
+    final numPrice = (rawPrice as num?)?.toDouble() ??
         (plan['priceValue'] as num?)?.toDouble() ??
         0.0;
     final cycle = (plan['billingCycle'] ?? 'month').toString().trim();
-    final formattedPrice = CurrencyFormatter.format(
-      numPrice,
-      language: language,
-    );
-    final isArabic = language == 'ar';
-    final cycleLabel =
-        cycle == 'year'
-            ? (isArabic ? 'سنويًا' : 'per year')
-            : (isArabic ? 'شهريًا' : 'per month');
-    return '$formattedPrice / $cycleLabel';
+    return '\$${numPrice.toStringAsFixed(2)} / $cycle';
   }
 
   Future<void> _requestSubscription(Map<String, dynamic> plan) async {
@@ -171,6 +163,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       if (mounted) setState(() => _submitting = false);
     }
   }
+
+  static bool get _isIosClient =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
   @override
   Widget build(BuildContext context) {
@@ -275,9 +270,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         ],
         const Text1(text1: 'Available Legal Plans', size: 20),
         const SizedBox(height: 6),
-        const Text2(
-          text2:
-              'Request a subscription plan below. New subscriptions start as Pending until confirmed by an administrator.',
+        Text2(
+          text2: _isIosClient
+              ? 'Legal service packages are arranged directly with Samaha after confirming scope and fees. Contact our office to activate a package.'
+              : 'Request a subscription plan below. New subscriptions start as Pending until confirmed by an administrator.',
         ),
         const SizedBox(height: 14),
         Expanded(
@@ -290,13 +286,23 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           ),
         ),
         const SizedBox(height: 10),
-        CustomButton(
-          text:
-              _submitting
-                  ? 'Submitting...'
-                  : 'Subscribe to ${_planTitle(selectedPlan)}',
-          onTap: _submitting ? () {} : () => _requestSubscription(selectedPlan),
-        ),
+        if (_isIosClient)
+          CustomButton(
+            text: 'Contact Samaha about ${_planTitle(selectedPlan)}',
+            onTap: () => AppBrandConfig.emailSupport(
+              context,
+              subject: 'Legal service package: ${_planTitle(selectedPlan)}',
+            ),
+          )
+        else
+          CustomButton(
+            text: _submitting
+                ? 'Submitting...'
+                : 'Subscribe to ${_planTitle(selectedPlan)}',
+            onTap: _submitting
+                ? null
+                : () => _requestSubscription(selectedPlan),
+          ),
       ],
     );
   }
@@ -306,7 +312,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     final planName =
         (sub['planTitle'] ?? sub['planName'] ?? 'Subscription').toString();
     final status = (sub['status'] ?? 'Pending').toString();
-    final canCancel = status == 'Pending' || status == 'Active';
+    // iOS never mutates subscriptions in-app (neither create nor cancel RPC):
+    // package changes go through Samaha office contact instead.
+    final canCancel =
+        !_isIosClient && (status == 'Pending' || status == 'Active');
 
     return Container(
       width: double.infinity,
@@ -328,7 +337,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   color: Colors.white,
                   size: 16,
                 ),
-                Text2(text2: 'Status: $status', color: Colors.white70),
+                Text2(
+                  text2: 'Status: $status',
+                  color: Colors.white70,
+                ),
               ],
             ),
           ),
@@ -346,15 +358,13 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   }
 
   Widget _buildPlanCard(Map<String, dynamic> plan) {
-    final language = AppLocalizations.of(context).language;
     final id = plan['id']?.toString() ?? '';
     final title = _planTitle(plan);
-    final priceLabel = _planPriceLabel(plan, language);
+    final priceLabel = _planPriceLabel(plan);
     final rawFeatures = plan['features'];
-    final features =
-        rawFeatures is List
-            ? rawFeatures.map((f) => f.toString()).toList()
-            : const <String>[];
+    final features = rawFeatures is List
+        ? rawFeatures.map((f) => f.toString()).toList()
+        : const <String>[];
     final isSelected = _selectedPlanId == id;
 
     return GestureDetector(
@@ -364,8 +374,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         margin: const EdgeInsets.only(bottom: 14),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color:
-              isSelected ? AppColors.buttonColor.withAlpha(25) : Colors.white,
+          color: isSelected
+              ? AppColors.buttonColor.withAlpha(25)
+              : Colors.white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: isSelected ? AppColors.buttonColor : Colors.grey.shade300,
@@ -396,7 +407,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               ],
             ),
             const SizedBox(height: 6),
-            Text1(text1: priceLabel, size: 17, color: AppColors.buttonColor),
+            Text1(
+              text1: priceLabel,
+              size: 17,
+              color: AppColors.buttonColor,
+            ),
             if (features.isNotEmpty) ...[
               const SizedBox(height: 10),
               ...features.map(

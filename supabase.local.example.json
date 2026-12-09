@@ -1,6 +1,4 @@
 {
   "SUPABASE_URL": "https://qqfzbecwhewswkyxgebu.supabase.co",
-  "SUPABASE_ANON_KEY": "<public publishable key, sb_publishable_...>",
-  "SUPABASE_AUTH_REDIRECT_URL": "legalserviceapp://auth-callback",
-  "ENABLE_CLIENT_SIGNUP": "true"
+  "SUPABASE_ANON_KEY": "<PUBLIC_PUBLISHABLE_KEY>"
 }

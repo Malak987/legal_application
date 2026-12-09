@@ -1,6 +1,9 @@
+// Public directory navigation without an account, plus regression checks that
+// invalid config / offline errors never fall back to bundled directory JSON.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:legalserviceapp/app_bootstrap.dart';
 import 'package:legalserviceapp/config/supabase_client_config.dart';
 import 'package:legalserviceapp/models/samaha_catalog.dart';
@@ -14,11 +17,14 @@ import 'package:legalserviceapp/views/samaha/samaha_pages.dart';
 import 'package:legalserviceapp/views/samaha/samaha_strings.dart';
 import 'package:legalserviceapp/views/samaha/samaha_widgets.dart';
 
+import 'support/fakes.dart';
 import 'support/samaha_fixtures.dart';
 
 Future<SamahaController> controllerFor(String language) async {
+  final repository = samahaTestRepository();
+  addTearDown(repository.dispose);
   final controller = SamahaController(
-    loader: SamahaRepository(bundle: SamahaTestBundle()).fetchCatalog,
+    loader: repository.fetchCatalog,
     language: language,
   );
   addTearDown(controller.dispose);
@@ -37,28 +43,70 @@ Future<void> pumpDirectoryWidget(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(
-    DefaultAssetBundle(
-      bundle: SamahaTestBundle(),
-      child:
-          app
-              ? child
-              : MaterialApp(
-                builder:
-                    (context, page) => MediaQuery(
-                      data: MediaQuery.of(
-                        context,
-                      ).copyWith(textScaler: TextScaler.linear(scale)),
-                      child: page!,
-                    ),
-                home: child,
+  if (app) {
+    await tester.pumpWidget(child);
+  } else {
+    final harness = SamahaTestSession();
+    addTearDown(harness.dispose);
+    await tester.pumpWidget(
+      harness.wrap(
+        MaterialApp(
+          builder:
+              (context, page) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: page!,
               ),
-    ),
-  );
+          home: child,
+        ),
+      ),
+    );
+  }
   await tester.pumpAndSettle();
 }
 
 void main() {
+  test(
+    'SamahaTestSession counts operational attempts per method+path while Samaha RPCs stay on fixture',
+    () async {
+      final attempts = <String, List<int>>{};
+      final harness = SamahaTestSession(
+        operationalHandler: (request, attempt) async {
+          final key = '${request.method} ${request.url.path}';
+          attempts.putIfAbsent(key, () => <int>[]).add(attempt);
+          return supabaseOk(<dynamic>[]);
+        },
+      );
+      addTearDown(harness.dispose);
+      final repository = SamahaRepository(apiClient: harness.api);
+      addTearDown(repository.dispose);
+
+      final catalog = await repository.fetchCatalog();
+      expect(catalog.companies, hasLength(6));
+      expect(
+        attempts,
+        isEmpty,
+        reason: 'Samaha RPC uses the fixture transport',
+      );
+
+      for (var i = 0; i < 2; i++) {
+        await harness.api.getSupabasePublicResource(
+          'lawyers',
+          query: const <String, String>{'limit': '1'},
+        );
+      }
+      await harness.api.getSupabasePublicResource(
+        'legal_categories',
+        query: const <String, String>{'limit': '1'},
+      );
+      expect(attempts, <String, List<int>>{
+        'GET /rest/v1/lawyers': <int>[1, 2],
+        'GET /rest/v1/legal_categories': <int>[1],
+      });
+    },
+  );
+
   for (final language in ['en', 'ar']) {
     for (final companyId in [
       'company_group',
@@ -187,7 +235,7 @@ void main() {
   );
 
   testWidgets(
-    'invalid operational config still permits local browsing and creates no session',
+    'invalid Supabase config offers no local directory fallback and creates no session',
     (tester) async {
       var sessionCalls = 0;
       final app = bootstrapApp(
@@ -201,13 +249,25 @@ void main() {
       );
       await pumpDirectoryWidget(tester, app, app: true);
       expect(find.byType(SupabaseConfigErrorScreen), findsOneWidget);
-      final button = find.byKey(const ValueKey('samaha-public-entry'));
-      await tester.ensureVisible(button);
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-      expect(find.byType(SamahaDirectoryPage), findsOneWidget);
-      expect(find.byType(SamahaCompanyCard), findsNWidgets(6));
+      expect(find.byKey(const ValueKey('samaha-public-entry')), findsNothing);
+      expect(find.byType(SamahaDirectoryPage), findsNothing);
+      expect(find.byType(SamahaCompanyCard), findsNothing);
       expect(find.byType(HomePage), findsNothing);
+      expect(sessionCalls, 0);
+
+      // Even if the route were pushed directly with invalid config, it fails
+      // closed with configuration guidance and zero bundled company cards.
+      final unconfigured = SamahaRepository(
+        config: SupabaseClientConfig.resolve(url: '', anonKey: ''),
+      );
+      addTearDown(unconfigured.dispose);
+      await pumpDirectoryWidget(
+        tester,
+        SamahaPublicDirectory(language: 'en', repository: unconfigured),
+      );
+      const en = SamahaStrings('en');
+      expect(find.text(en.configErrorHelp), findsOneWidget);
+      expect(find.byType(SamahaCompanyCard), findsNothing);
       expect(sessionCalls, 0);
     },
   );
@@ -237,25 +297,56 @@ void main() {
   );
 
   testWidgets(
-    'local asset error and recovery never tell the user to connect to Supabase',
+    'remote failure shows connection guidance and recovers via fresh RPC retry without bundled fallback',
     (tester) async {
-      final bundle = SamahaTestBundle();
-      const key = '${SamahaRepository.assetRoot}companies.json';
-      final original = bundle.content.remove(key)!;
+      var failNext = true;
+      var attempts = 0;
+      final repository = samahaTestRepository(
+        handler: (request, _) async {
+          attempts++;
+          if (failNext) {
+            failNext = false;
+            return http.Response(
+              '{"code":"PGRST000","message":"Service temporarily unavailable"}',
+              503,
+              headers: const {'content-type': 'application/json'},
+            );
+          }
+          return maybeSamahaRpcResponse(request)!;
+        },
+      );
+      addTearDown(repository.dispose);
       await pumpDirectoryWidget(
         tester,
-        SamahaOfflineDirectory(
-          language: 'ar',
-          repository: SamahaRepository(bundle: bundle),
-        ),
+        SamahaPublicDirectory(language: 'ar', repository: repository),
       );
       const s = SamahaStrings('ar');
-      expect(find.text(s.assetHelp), findsOneWidget);
-      expect(find.textContaining('يرجى التحقق من الاتصال'), findsNothing);
-      bundle.content[key] = original;
+      expect(find.text(s.loadErrorHelp), findsOneWidget);
+      expect(find.text(s.unpublishedTitle), findsNothing);
+      expect(find.byType(SamahaCompanyCard), findsNothing);
       await tester.tap(find.text(s.retry));
       await tester.pumpAndSettle();
+      expect(attempts, 2);
       expect(find.byType(SamahaCompanyCard), findsNWidgets(6));
+    },
+  );
+
+  testWidgets(
+    'unpublished release is distinguished from a connectivity error in English and Arabic',
+    (tester) async {
+      for (final language in ['en', 'ar']) {
+        final repository = samahaTestRepository(unpublished: true);
+        addTearDown(repository.dispose);
+        await pumpDirectoryWidget(
+          tester,
+          SamahaPublicDirectory(language: language, repository: repository),
+        );
+        final s = SamahaStrings(language);
+        expect(find.text(s.unpublishedTitle), findsOneWidget);
+        expect(find.text(s.unpublishedHelp), findsOneWidget);
+        expect(find.text(s.loadErrorHelp), findsNothing);
+        expect(find.byType(SamahaCompanyCard), findsNothing);
+      }
     },
   );
 

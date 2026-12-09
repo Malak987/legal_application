@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../constants/colors.dart';
@@ -105,7 +107,25 @@ class _TopUpScreenState extends State<TopUpScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Defense-in-depth for Apple 3.1.1: even if reached via a stale route on
+    // iOS, no client-initiated wallet mutation UI or submission is offered.
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      return const Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Wallet changes are recorded by Samaha Office. Please contact the office for any balance correction.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final role = SessionScope.of(context).profile?.role ?? 'client';
+    final canCredit = role == 'admin' || role == 'owner';
 
     return Scaffold(
       backgroundColor: AppColors.bgColor,
@@ -148,7 +168,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
                   ),
                 ],
               ),
-              if (_transactionType == 'credit' && role != 'admin') ...[
+              if (_transactionType == 'credit' && !canCredit) ...[
                 const SizedBox(height: 10),
                 Container(
                   padding: const EdgeInsets.all(12),

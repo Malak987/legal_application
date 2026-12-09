@@ -8,6 +8,7 @@ import '../../widgets/detailstext1.dart';
 import '../../services/api_client.dart';
 import '../../state/session_controller.dart';
 import '../../state/session_scope.dart';
+import '../../widgets/user_initials_avatar.dart';
 
 /// Shows the signed-in user's own `users/{uid}` profile.
 ///
@@ -146,10 +147,11 @@ class _UserInformationState extends State<UserInformation> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Center(
-                      child: CircleAvatar(
-                        radius: 30,
-                        backgroundImage: AssetImage('images/c3.png'), // Example profile picture
+                    Center(
+                      child: UserInitialsAvatar(
+                        name: profile?.displayName ?? '',
+                        imageUrl: profile?.avatar,
+                        radius: 32,
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -206,12 +208,14 @@ class _UserInformationState extends State<UserInformation> {
                     // so instead of silently discarding what is typed here.
                     CustomTextField(
                         icon: Icons.email,
-                        label: 'Email (change via an administrator)',
-                        controller: _emailController),
+                        label: 'Email (contact support to change)',
+                        controller: _emailController,
+                        readOnly: true),
                     CustomTextField(
                         icon: Icons.phone,
                         label: 'Phone Number',
-                        controller: _phoneController),
+                        controller: _phoneController,
+                        keyboardType: TextInputType.phone),
                     CustomTextField(
                         icon: Icons.home,
                         label: 'Address',
@@ -220,7 +224,7 @@ class _UserInformationState extends State<UserInformation> {
                     CustomButton(
                         text: _isSaving ? 'Saving…' : 'Save Information',
                         onTap: profile == null || _isSaving
-                            ? () {}
+                            ? null
                             : () => _save(session)),
                   ],
                 ),

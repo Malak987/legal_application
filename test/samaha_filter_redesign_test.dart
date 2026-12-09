@@ -126,7 +126,9 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         final controller = SamahaController(
-          loader: () async => SamahaCatalog.fromJson(samahaFixture()),
+          loader:
+              ({bool forceRefresh = false}) async =>
+                  SamahaCatalog.fromJson(samahaFixture()),
           language: language,
         );
         addTearDown(controller.dispose);

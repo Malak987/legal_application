@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -276,8 +277,7 @@ void main() {
                 'bio': 'Senior family law counsel.',
               });
             }
-            if (req.url.path.endsWith('/public_reviews') &&
-                req.method == 'GET') {
+            if (req.url.path.endsWith('/public_reviews') && req.method == 'GET') {
               return jsonOk({'items': <Object>[], 'total': 0});
             }
             if (req.url.path.contains('/availability') && req.method == 'GET') {
@@ -315,7 +315,10 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(chatRequests, 1);
         expect(find.text('Counsel Karim'), findsOneWidget);
-        expect(find.text('Please bring the signed affidavit.'), findsOneWidget);
+        expect(
+          find.text('Please bring the signed affidavit.'),
+          findsOneWidget,
+        );
       },
     );
 
@@ -372,8 +375,7 @@ void main() {
             ]);
           }
           if (req.url.path.endsWith('/chats') && req.method == 'GET') {
-            final peer =
-                uid == 'uid-1' ? 'Old account peer' : 'New account peer';
+            final peer = uid == 'uid-1' ? 'Old account peer' : 'New account peer';
             return supabaseOk(
               [
                 {
@@ -418,9 +420,8 @@ void main() {
         final gateway = FakeAuthGateway(
           initialUser: const AuthUser(uid: 'uid-1', email: 'a@example.com'),
         );
-        final realtimeEvents = StreamController<ChatRealtimeEvent>.broadcast(
-          sync: true,
-        );
+        final realtimeEvents =
+            StreamController<ChatRealtimeEvent>.broadcast(sync: true);
         addTearDown(realtimeEvents.close);
         final stalePage = Completer<http.Response>();
         final stalePageStarted = Completer<void>();
@@ -486,7 +487,8 @@ void main() {
             }
             if (req.url.path.endsWith('/rpc/rpc_chat_send_message') &&
                 req.method == 'POST') {
-              staleSendBody = jsonDecode(req.body) as Map<String, dynamic>;
+              staleSendBody =
+                  jsonDecode(req.body) as Map<String, dynamic>;
               if (!staleSendStarted.isCompleted) staleSendStarted.complete();
               return staleSend.future;
             }
@@ -772,6 +774,39 @@ void main() {
   });
 
   group('WalletScreen and TopUpScreen', () {
+    testWidgets(
+      'hides New Transaction on iOS, shows it on Android, and blocks TopUpScreen on iOS',
+      (tester) async {
+        Future<http.Response> handler(http.Request req, int _) async {
+          if (req.url.path.endsWith('/wallets') && req.method == 'GET') {
+            return jsonOk({
+              'items': [
+                {'id': 'wallet-1', 'user_id': 'uid-1', 'balance': 340.5},
+              ],
+              'total': 1,
+            });
+          }
+          return jsonOk(<String, dynamic>{});
+        }
+
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        await _pumpSignedIn(tester, const WalletScreen(), handler: handler);
+        expect(find.text('New Transaction'), findsNothing);
+
+        await _pumpSignedIn(tester, const TopUpScreen(), handler: handler);
+        expect(find.text('Submit Transaction'), findsNothing);
+        expect(
+          find.textContaining('Wallet changes are recorded by Samaha Office'),
+          findsOneWidget,
+        );
+
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        await _pumpSignedIn(tester, const WalletScreen(), handler: handler);
+        expect(find.text('New Transaction'), findsOneWidget);
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
+
     testWidgets('WalletScreen renders live balance and transactions', (
       tester,
     ) async {
@@ -986,7 +1021,7 @@ void main() {
       );
 
       expect(find.textContaining('Mona Fahmy'), findsOneWidget);
-      expect(find.text('500 EGP'), findsOneWidget);
+      expect(find.text('\$500'), findsOneWidget);
     });
 
     testWidgets('CancelledOrders renders cancelled bookings from the API', (
@@ -1018,7 +1053,7 @@ void main() {
       );
 
       expect(find.textContaining('Ahmed Hassan'), findsOneWidget);
-      expect(find.textContaining('250 EGP'), findsOneWidget);
+      expect(find.textContaining('\$250'), findsOneWidget);
     });
 
     testWidgets(

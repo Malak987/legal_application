@@ -8,7 +8,6 @@ import '../../models/product_model.dart';
 import '../../services/api_client.dart';
 import '../../services/app_repository.dart';
 import '../../state/session_scope.dart';
-import '../../utils/app_localizations.dart';
 import '../../widgets/customapp_bar.dart';
 import '../home/details.dart';
 
@@ -58,8 +57,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _loadCategories() async {
     try {
-      final categories =
-          await SessionScope.read(context).repository.fetchCategories();
+      final categories = await SessionScope.read(context).repository.fetchCategories();
       if (!mounted) return;
       setState(() {
         _categories = categories;
@@ -214,7 +212,6 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final query = _controller.text.trim();
-    final loc = AppLocalizations.of(context);
 
     return Scaffold(
       body: SafeArea(
@@ -223,7 +220,7 @@ class _SearchScreenState extends State<SearchScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CustomAppBar(text: loc.search, text1: ''),
+              const CustomAppBar(text: 'Search', text1: ''),
               const SizedBox(height: 18),
               TextField(
                 controller: _controller,
@@ -234,16 +231,15 @@ class _SearchScreenState extends State<SearchScreen> {
                   _search(value);
                 },
                 decoration: InputDecoration(
-                  hintText: loc.findLawyerHint,
+                  hintText: 'Search by name, specialty or city',
                   prefixIcon: const Icon(Icons.search),
-                  suffixIcon:
-                      query.isEmpty
-                          ? null
-                          : IconButton(
-                            tooltip: 'Clear',
-                            icon: const Icon(Icons.close),
-                            onPressed: _clear,
-                          ),
+                  suffixIcon: query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear',
+                          icon: const Icon(Icons.close),
+                          onPressed: _clear,
+                        ),
                   filled: true,
                   fillColor: Colors.grey.shade100,
                   contentPadding: const EdgeInsets.symmetric(
@@ -318,9 +314,9 @@ class _SearchScreenState extends State<SearchScreen> {
               child: ChoiceChip(
                 label: Text(category.name),
                 selected: _selectedCategoryId == category.id,
-                onSelected:
-                    (selected) =>
-                        _onCategorySelected(selected ? category.id : null),
+                onSelected: (selected) => _onCategorySelected(
+                  selected ? category.id : null,
+                ),
               ),
             ),
         ],
@@ -346,15 +342,14 @@ class _SearchScreenState extends State<SearchScreen> {
       return _SearchStatus(
         icon: Icons.search_off,
         title: query.isEmpty ? 'No lawyers listed yet' : 'No lawyers found',
-        detail:
-            query.isEmpty
-                ? 'Lawyers added by an administrator will appear here.'
-                : 'Nothing matches "$query". Try a different name or city.',
+        detail: query.isEmpty
+            ? 'Lawyers added by an administrator will appear here.'
+            : 'Nothing matches "$query". Try a different name or city.',
       );
     }
 
-    final hasFooter =
-        !_loading && (_hasMore || _loadingMore || _loadMoreError != null);
+    final hasFooter = !_loading &&
+        (_hasMore || _loadingMore || _loadMoreError != null);
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 12),
       itemCount: _results.length + (hasFooter ? 1 : 0),
@@ -379,10 +374,7 @@ class _SearchScreenState extends State<SearchScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(_loadMoreError!, textAlign: TextAlign.center),
-                TextButton(
-                  onPressed: _loadMore,
-                  child: const Text('Retry loading more'),
-                ),
+                TextButton(onPressed: _loadMore, child: const Text('Retry loading more')),
               ],
             ),
           );
@@ -419,11 +411,10 @@ class _LawyerResultCard extends StatelessWidget {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder:
-                  (_) => LegalServiceDetailsScreen(
-                    lawyer: lawyer,
-                    lawyerId: lawyer.id,
-                  ),
+              builder: (_) => LegalServiceDetailsScreen(
+                lawyer: lawyer,
+                lawyerId: lawyer.id,
+              ),
             ),
           );
         },
@@ -432,9 +423,7 @@ class _LawyerResultCard extends StatelessWidget {
           shadowColor: Colors.black12,
           color: Colors.white,
           margin: const EdgeInsets.only(bottom: 8),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -444,9 +433,7 @@ class _LawyerResultCard extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        lawyer.name.trim().isEmpty
-                            ? 'Unnamed lawyer'
-                            : lawyer.name,
+                        lawyer.name.trim().isEmpty ? 'Unnamed lawyer' : lawyer.name,
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w600,

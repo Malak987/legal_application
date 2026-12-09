@@ -2,109 +2,30 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:flutter/widgets.dart';
 import 'package:http/testing.dart';
 import 'package:legalserviceapp/services/api_client.dart';
 import 'package:legalserviceapp/services/auth_service.dart';
+import 'package:legalserviceapp/state/session_controller.dart';
+import 'package:legalserviceapp/state/session_scope.dart';
+
+import 'samaha_fixtures.dart';
 
 /// An in-memory secure-session store for testing token rotation/restoration.
 class MemoryAuthSessionStore implements AuthSessionStore {
   String? refreshToken;
-
-  /// Simulates a keystore that refuses to persist the session.
-  bool failOnWrite = false;
 
   @override
   Future<String?> readRefreshToken() async => refreshToken;
 
   @override
   Future<void> writeRefreshToken(String token) async {
-    if (failOnWrite) throw StateError('secure storage write failed');
     refreshToken = token;
   }
 
   @override
   Future<void> clear() async {
     refreshToken = null;
-  }
-}
-
-/// An in-memory [PkceVerifierStore] for tests.
-///
-/// Mirrors the per-flow-row contract of [SecurePkceVerifierStore] so tests
-/// exercise real isolation between concurrent flows, and can simulate keystore
-/// failures at each stage.
-class MemoryPkceVerifierStore implements PkceVerifierStore {
-  MemoryPkceVerifierStore({this.failOnSave = false, String? initialVerifier}) {
-    if (initialVerifier != null) {
-      rows['seed'] = PendingPkceFlow(
-        id: 'seed',
-        purpose: PkceFlowPurpose.signup,
-        verifier: initialVerifier,
-        createdAtMs: 1,
-      );
-    }
-  }
-
-  /// Rows keyed by flow id — the analogue of distinct keystore entries.
-  final Map<String, PendingPkceFlow> rows = <String, PendingPkceFlow>{};
-
-  bool failOnSave;
-  bool failOnRead = false;
-  bool failOnRemove = false;
-
-  int saves = 0;
-  int removes = 0;
-  int _nextId = 0;
-
-  /// 'read' / 'save' / 'remove' in call order.
-  final List<String> events = <String>[];
-
-  /// Convenience for the old single-verifier assertions: the newest verifier.
-  String? get verifier {
-    final all = rows.values.toList(growable: false);
-    if (all.isEmpty) return null;
-    all.sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
-    return all.first.verifier;
-  }
-
-  List<PendingPkceFlow> of(PkceFlowPurpose purpose) => rows.values
-      .where((flow) => flow.purpose == purpose)
-      .toList(growable: false)
-    ..sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
-
-  @override
-  Future<List<PendingPkceFlow>> readAll() async {
-    events.add('read');
-    if (failOnRead) throw StateError('keystore unreadable');
-    final all = rows.values.toList(growable: false);
-    all.sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
-    return all;
-  }
-
-  @override
-  Future<PendingPkceFlow> save(
-    PkceFlowPurpose purpose,
-    String verifier,
-  ) async {
-    events.add('save');
-    if (failOnSave) throw StateError('keystore unwritable');
-    saves++;
-    final flow = PendingPkceFlow(
-      id: 'flow-${_nextId++}',
-      purpose: purpose,
-      verifier: verifier,
-      createdAtMs: DateTime.now().microsecondsSinceEpoch,
-    );
-    rows[flow.id] = flow;
-    return flow;
-  }
-
-  @override
-  Future<void> remove(String id) async {
-    events.add('remove');
-    if (failOnRemove) throw StateError('keystore delete failed');
-    removes++;
-    rows.remove(id);
   }
 }
 
@@ -306,6 +227,7 @@ ApiClient testApiClient({
   String token = 'test-token',
   Map<String, dynamic>? userProfile,
   Duration requestTimeout = ApiClient.defaultRequestTimeout,
+  String supabaseUrl = 'https://test.supabase.co',
 }) {
   final counts = <String, int>{};
   final client = MockClient((request) async {
@@ -358,7 +280,7 @@ ApiClient testApiClient({
     client: client,
     idTokenProvider: () async => token,
     currentUidProvider: currentUidProvider ?? (() => uid),
-    supabaseUrl: 'https://test.supabase.co',
+    supabaseUrl: supabaseUrl,
     supabaseAnonKey: 'test-anon-key',
     requestTimeout: requestTimeout,
   );
@@ -384,4 +306,68 @@ Map<String, dynamic> profileJson({
     if (phone != null) 'phone': phone,
     if (address != null) 'address': address,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Samaha public-directory test session (Supabase RPC-only, no AssetBundle)
+// ---------------------------------------------------------------------------
+
+/// Wires a validated test [ApiClient], [FakeAuthGateway], and
+/// [SessionController] so widgets reading `SessionScope` (public directory
+/// entry button, `HomePage`, and `SamahaImage` Storage resolution) use the
+/// same test project URL and RPC fixture transport.
+class SamahaTestSession {
+  SamahaTestSession({
+    Map<String, dynamic>? snapshot,
+    bool unpublished = false,
+    Future<http.Response> Function(http.Request request, int attempt)?
+    operationalHandler,
+  }) : api = _buildSamahaApi(
+         snapshot: snapshot,
+         unpublished: unpublished,
+         operationalHandler: operationalHandler,
+       ),
+       gateway = FakeAuthGateway() {
+    session = SessionController(auth: AuthService(gateway: gateway, api: api));
+  }
+
+  final ApiClient api;
+  final FakeAuthGateway gateway;
+  late final SessionController session;
+
+  static ApiClient _buildSamahaApi({
+    required Map<String, dynamic>? snapshot,
+    required bool unpublished,
+    required Future<http.Response> Function(http.Request, int)?
+    operationalHandler,
+  }) {
+    final counts = <String, int>{};
+    return ApiClient(
+      supabaseUrl: samahaTestSupabaseUrl,
+      supabaseAnonKey: samahaTestAnonKey,
+      client: MockClient((request) async {
+        final samaha = maybeSamahaRpcResponse(
+          request,
+          snapshot: snapshot,
+          unpublished: unpublished,
+        );
+        if (samaha != null) return samaha;
+        if (operationalHandler != null) {
+          final key = '${request.method} ${request.url.path}';
+          final attempt = (counts[key] ?? 0) + 1;
+          counts[key] = attempt;
+          return operationalHandler(request, attempt);
+        }
+        return supabaseOk(<dynamic>[]);
+      }),
+    );
+  }
+
+  Widget wrap(Widget child) => SessionScope(controller: session, child: child);
+
+  void dispose() {
+    session.dispose();
+    gateway.dispose();
+    api.dispose();
+  }
 }

@@ -2,85 +2,161 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Display-only snapshot of the last profile verified live by Supabase on this
+/// device.
+///
+/// Deliberately NOT an `AppProfile` and carries NO `role` or
+/// `onboardingStatus`: it can never be passed to role checks, owner checks, or
+/// authorization. It exists only so an offline/unavailable profile screen may
+/// label who was last confirmed here, together with [cachedAt].
+class CachedProfilePreview {
+  const CachedProfilePreview({
+    required this.uid,
+    required this.displayName,
+    required this.email,
+    required this.cachedAt,
+  });
 
-/// Encapsulates SharedPreferences-based caching for essential user profile data.
+  final String uid;
+  final String displayName;
+  final String email;
+
+  /// UTC instant when Supabase last verified this profile on this device.
+  final DateTime cachedAt;
+}
+
+/// Non-authoritative, display-only cache for basic profile labels.
 ///
-/// Stores only non-sensitive, display-oriented, role-determination fields:
-///   - uid: Profile identifier (needed for cache key and API calls)
-///   - name: Display name
-///   - email: For email-based lookups and role validation
-///   - role: client/lawyer/admin (essential for navigation)
-///   - onboardingStatus: For lawyer validation
+/// Supabase is the single source of truth. This cache:
+/// - is written ONLY after [AuthService.loadProfile] / an authorized profile
+///   update succeeds against Supabase;
+/// - stores ONLY `uid`, `name`, `email`, and the `cachedAt` timestamp — never
+///   passwords, tokens, roles, onboarding status, phone, address, or avatar;
+/// - NEVER establishes a session, role, or `signedIn` state.
 ///
-/// NEVER caches: password, avatar (large binary), phone, address, tokens.
-/// These are fetched from Supabase on demand or from server-validated sources.
-///
-/// Serves as the first-read layer before hitting Supabase, reducing latency
-/// and providing offline access to essential user data.
+/// When [SharedPreferences] is unavailable, an in-memory map keeps the same
+/// display-only behavior for the process lifetime instead of crashing startup.
 class UserCacheService {
-  UserCacheService({
-    SharedPreferences? preferences,
-  }) : _prefs = preferences ??
-            (throw ArgumentError.notNull('shared_preferences'));
+  UserCacheService({SharedPreferences? preferences})
+    : _prefs = preferences,
+      _memoryFallback = preferences == null ? <String, String>{} : null;
 
   static const String _cachePrefix = 'user_cache_';
-  static const List<String> _cachedFields = [
-    'uid',
-    'name',
-    'email',
-    'role',
-    'onboardingStatus',
-  ];
+  static const List<String> _cachedFields = <String>['uid', 'name', 'email'];
 
-  final SharedPreferences _prefs;
+  /// Upper bound for how long a display-only preview is kept on disk.
+  static const Duration displayMaxAge = Duration(days: 30);
 
-  /// Cache key for a given user UID.
+  final SharedPreferences? _prefs;
+  final Map<String, String>? _memoryFallback;
+
+  /// Injected clock for deterministic TTL tests.
+  static DateTime Function() nowUtc = () => DateTime.now().toUtc();
+
   String _keyFor(String uid) => '$_cachePrefix$uid';
 
-  /// Returns the cached profile fields for [uid], or null if absent / expired.
-  /// Only returns essential non-sensitive fields — never avatar or contact details.
+  String? _readRaw(String key) =>
+      _prefs?.getString(key) ?? _memoryFallback?[key];
+
+  void _evict(String key) {
+    final prefs = _prefs;
+    if (prefs != null) {
+      prefs.remove(key);
+    } else {
+      _memoryFallback?.remove(key);
+    }
+  }
+
+  /// Returns sanitized display fields (`uid`, `name`, `email`, `cachedAt`) for
+  /// [uid], or null when absent, malformed, untimestamped (pre-remediation
+  /// entries that also carried role data), or older than [displayMaxAge].
   Map<String, dynamic>? get(String uid) {
-    final json = _prefs.getString(_keyFor(uid));
+    final key = _keyFor(uid);
+    final json = _readRaw(key);
     if (json == null) return null;
     try {
-      final map = jsonDecode(json) as Map<String, dynamic>;
-      // Validate that required fields exist and are not sensitive.
-      if (!map.containsKey('uid') || !map.containsKey('role')) {
-        _prefs.remove(_keyFor(uid));
+      final decoded = jsonDecode(json);
+      if (decoded is! Map<String, dynamic>) {
+        _evict(key);
         return null;
       }
-      return map;
+      final cachedUid = decoded['uid']?.toString().trim() ?? '';
+      final cachedAt = DateTime.tryParse(
+        decoded['cachedAt']?.toString() ?? '',
+      )?.toUtc();
+      if (cachedUid.isEmpty || cachedUid != uid.trim() || cachedAt == null) {
+        _evict(key);
+        return null;
+      }
+      final age = nowUtc().difference(cachedAt);
+      if (age > displayMaxAge || age < const Duration(days: -1)) {
+        _evict(key);
+        return null;
+      }
+      return <String, dynamic>{
+        'uid': cachedUid,
+        'name': decoded['name']?.toString().trim() ?? '',
+        'email': decoded['email']?.toString().trim() ?? '',
+        'cachedAt': cachedAt.toIso8601String(),
+      };
     } on FormatException {
-      // Stale cache entry — remove it.
-      _prefs.remove(_keyFor(uid));
+      _evict(key);
       return null;
     }
   }
 
-  /// Persists essential profile fields under [uid]. Overwrites any prior entry.
-  /// Only stores: uid, name, email, role, onboardingStatus.
+  /// Returns a display-only [CachedProfilePreview], or null if none is valid.
+  CachedProfilePreview? preview(String uid) {
+    final map = get(uid);
+    if (map == null) return null;
+    final name = map['name'] as String;
+    final email = map['email'] as String;
+    final at = email.indexOf('@');
+    final fallback = at > 0 ? email.substring(0, at) : email;
+    return CachedProfilePreview(
+      uid: map['uid'] as String,
+      displayName: name.isNotEmpty ? name : fallback,
+      email: email,
+      cachedAt: DateTime.parse(map['cachedAt'] as String),
+    );
+  }
+
+  /// Persists sanitized display fields under [uid] with a fresh `cachedAt`.
+  /// Authorization attributes (`role`, `onboardingStatus`) are never written.
   Future<void> set(String uid, Map<String, dynamic> profile) async {
-    // Create a sanitized cache entry with only essential fields
-    final cached = <String, dynamic>{};
+    final resolvedUid = (profile['uid'] ?? uid).toString().trim();
+    if (resolvedUid.isEmpty || resolvedUid != uid.trim()) return;
+    final cached = <String, dynamic>{
+      'uid': resolvedUid,
+      'cachedAt': nowUtc().toIso8601String(),
+    };
     for (final key in _cachedFields) {
+      if (key == 'uid') continue;
       final value = profile[key];
       if (value != null && value.toString().trim().isNotEmpty) {
         cached[key] = value.toString().trim();
       }
     }
-    // Always include uid as cache key
-    if (!cached.containsKey('uid') && profile.containsKey('uid')) {
-      cached['uid'] = profile['uid'];
-    }
     final json = jsonEncode(cached);
-    await _prefs.setString(_keyFor(uid), json);
+    final prefs = _prefs;
+    if (prefs != null) {
+      await prefs.setString(_keyFor(uid), json);
+    } else {
+      _memoryFallback?[_keyFor(uid)] = json;
+    }
   }
 
-  /// Removes the cached profile for [uid].
+  /// Removes the cached display preview for [uid].
   Future<void> clear(String uid) async {
-    await _prefs.remove(_keyFor(uid));
+    final prefs = _prefs;
+    if (prefs != null) {
+      await prefs.remove(_keyFor(uid));
+    } else {
+      _memoryFallback?.remove(_keyFor(uid));
+    }
   }
 
-  /// Returns true if a cached profile exists for [uid].
-  bool contains(String uid) => _prefs.containsKey(_keyFor(uid));
+  bool contains(String uid) =>
+      _prefs?.containsKey(_keyFor(uid)) ??
+      (_memoryFallback?.containsKey(_keyFor(uid)) ?? false);
 }

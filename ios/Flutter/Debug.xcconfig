@@ -1,2 +1,5 @@
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"
 #include "Generated.xcconfig"
-LEGAL_IOS_BUNDLE_ID = com.example.legalApp
+// Optional local signing override (tool/build_ios_archive.sh, git-ignored, mode 600).
+// Must stay LAST so DEVELOPMENT_TEAM wins when present; absent file is a no-op in Xcode.
+#include? "SamahaSigning.xcconfig"

@@ -48,9 +48,8 @@ class LawyerAvailability {
   /// Mirrors `parseClockTime` in `backend/src/utils/scheduling.js`; returns
   /// `null` for anything that is not a real time of day.
   static int? parseClockTime(String value) {
-    final match = RegExp(
-      r'^(\d{1,2}):(\d{2})(?:\s*([ap])\.?m\.?)?$',
-    ).firstMatch(value.trim().toLowerCase());
+    final match = RegExp(r'^(\d{1,2}):(\d{2})(?:\s*([ap])\.?m\.?)?$')
+        .firstMatch(value.trim().toLowerCase());
     if (match == null) return null;
 
     var hours = int.parse(match.group(1)!);
@@ -83,22 +82,6 @@ class LawyerAvailability {
     var hour12 = hour24 % 12;
     if (hour12 == 0) hour12 = 12;
     return '$hour12:$rest $suffix';
-  }
-
-  /// Localized time slot string (e.g. `9:00 ص` in Arabic vs `9:00 AM` in English).
-  static String localizedLabel(int minutes, String language) {
-    final hour24 = minutes ~/ 60;
-    final rest = (minutes % 60).toString().padLeft(2, '0');
-    var hour12 = hour24 % 12;
-    if (hour12 == 0) hour12 = 12;
-
-    if (language == 'ar') {
-      final suffix = hour24 < 12 ? 'ص' : 'م';
-      return '\u200E$hour12:$rest $suffix';
-    } else {
-      final suffix = hour24 < 12 ? 'AM' : 'PM';
-      return '$hour12:$rest $suffix';
-    }
   }
 
   /// `'YYYY-MM-DD'` for a calendar day, in local time.

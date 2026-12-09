@@ -114,23 +114,32 @@ class _ChangePasswordState extends State<ChangePassword> {
                 const SizedBox(height: 8),
                 CustomTextField(
                   icon: Icons.lock,
-                  icon2: Icons.visibility_off,
                   label: 'Current Password',
                   controller: _current,
+                  obscureText: true,
+                  autofillHints: const [AutofillHints.password],
+                  textInputAction: TextInputAction.next,
                 ),
                 const SizedBox(height: 8),
                 CustomTextField(
                   icon: Icons.lock_outline,
-                  icon2: Icons.visibility_off,
                   label: 'New Password',
                   controller: _next,
+                  obscureText: true,
+                  autofillHints: const [AutofillHints.newPassword],
+                  textInputAction: TextInputAction.next,
                 ),
                 const SizedBox(height: 8),
                 CustomTextField(
                   icon: Icons.lock_reset,
-                  icon2: Icons.visibility_off,
                   label: 'Confirm New Password',
                   controller: _confirm,
+                  obscureText: true,
+                  autofillHints: const [AutofillHints.newPassword],
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) {
+                    if (!_saving) _submit(session);
+                  },
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 12),

@@ -3,9 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../config/supabase_client_config.dart';
 import '../../constants/colors.dart';
 import '../../models/samaha_catalog.dart';
+import '../../services/samaha_repository.dart';
 import '../../state/samaha_controller.dart';
+import '../../state/session_scope.dart';
 import 'samaha_strings.dart';
 
 typedef SamahaLinkOpener = Future<bool> Function(Uri uri);
@@ -320,6 +323,26 @@ class SamahaStatus extends StatelessWidget {
     final loading =
         controller.state == SamahaLoadState.loading ||
         controller.state == SamahaLoadState.idle;
+    final failure = controller.directoryError;
+    final title = switch (failure?.kind) {
+      SamahaDirectoryErrorKind.unpublished => s.unpublishedTitle,
+      SamahaDirectoryErrorKind.notFound => s.notFound,
+      _ => s.unavailable,
+    };
+    final help = switch (failure?.kind) {
+      SamahaDirectoryErrorKind.unpublished => s.unpublishedHelp,
+      SamahaDirectoryErrorKind.notFound => s.notFoundHelp,
+      SamahaDirectoryErrorKind.configuration => s.configErrorHelp,
+      SamahaDirectoryErrorKind.invalidData => s.invalidDataHelp,
+      _ => s.loadErrorHelp,
+    };
+    final icon = switch (failure?.kind) {
+      SamahaDirectoryErrorKind.unpublished => Icons.public_off_outlined,
+      SamahaDirectoryErrorKind.notFound => Icons.search_off_outlined,
+      SamahaDirectoryErrorKind.configuration => Icons.settings_suggest_outlined,
+      SamahaDirectoryErrorKind.invalidData => Icons.gpp_maybe_outlined,
+      _ => Icons.cloud_off_outlined,
+    };
     return Semantics(
       liveRegion: true,
       child: Padding(
@@ -335,14 +358,10 @@ class SamahaStatus extends StatelessWidget {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               else
-                const Icon(
-                  Icons.folder_off_outlined,
-                  size: 36,
-                  color: AppColors.corporateMuted,
-                ),
+                Icon(icon, size: 36, color: AppColors.corporateMuted),
               const SizedBox(height: 20),
               Text(
-                loading ? s.loading : s.unavailable,
+                loading ? s.loading : title,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontSize: 18,
@@ -353,7 +372,7 @@ class SamahaStatus extends StatelessWidget {
               if (!loading) ...[
                 const SizedBox(height: 12),
                 Text(
-                  s.assetHelp,
+                  help,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 13,
@@ -362,7 +381,7 @@ class SamahaStatus extends StatelessWidget {
                 ),
                 const SizedBox(height: 20),
                 FilledButton.icon(
-                  onPressed: controller.load,
+                  onPressed: controller.refresh,
                   icon: const Icon(Icons.refresh),
                   label: Text(s.retry),
                 ),
@@ -454,6 +473,8 @@ class SamahaImage extends StatelessWidget {
     this.size = 56,
     this.height,
     this.radius = 12,
+    this.supabaseUrl,
+    this.expectedDatasetId,
   });
   final SamahaMedia? media;
   final String language;
@@ -461,14 +482,22 @@ class SamahaImage extends StatelessWidget {
   final double size;
   final double? height;
   final double radius;
+
+  /// Optional explicit project URL for isolated previews/tests; otherwise the
+  /// shared validated [SessionScope] / compiled Supabase configuration is used.
+  final String? supabaseUrl;
+  final String? expectedDatasetId;
+
   @override
   Widget build(BuildContext context) {
     final item = media;
     final portrait =
         fallback == Icons.person_outline || item?.role == 'portrait';
+    final boxHeight = height ?? size;
     final fallbackWidget = Container(
+      key: const ValueKey('samaha-image-fallback'),
       width: size,
-      height: height ?? size,
+      height: boxHeight,
       decoration: BoxDecoration(
         color: AppColors.corporateSoft,
         borderRadius: BorderRadius.circular(radius),
@@ -481,7 +510,15 @@ class SamahaImage extends StatelessWidget {
         ),
       ),
     );
-    if (item == null || !item.isDisplayable) {
+    final configuredUrl =
+        supabaseUrl ??
+        SessionScope.maybeRead(context)?.repository.realtimeUrl ??
+        SupabaseClientConfig.environment.url;
+    final resolvedUrl = item?.imageUrl(
+      configuredUrl,
+      expectedDatasetId: expectedDatasetId,
+    );
+    if (item == null || resolvedUrl == null) {
       return Semantics(
         label: portrait ? SamahaStrings(language).portraitUnavailable : null,
         child: ExcludeSemantics(child: fallbackWidget),
@@ -493,12 +530,37 @@ class SamahaImage extends StatelessWidget {
         image: true,
         label:
             '${item.altText.text(language)}${item.isSourceReference ? '. ${SamahaStrings(language).rightsUnknown}' : ''}',
-        child: Image.asset(
-          item.assetPath,
+        child: Image.network(
+          resolvedUrl,
           width: size,
-          height: height ?? size,
+          height: boxHeight,
           fit: portrait ? BoxFit.cover : BoxFit.contain,
           alignment: portrait ? Alignment.topCenter : Alignment.center,
+          loadingBuilder: (context, child, progress) {
+            if (progress == null) return child;
+            return SizedBox(
+              width: size,
+              height: boxHeight,
+              child: ColoredBox(
+                color: AppColors.corporateSoft,
+                child: Center(
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      value:
+                          progress.expectedTotalBytes != null &&
+                                  progress.expectedTotalBytes! > 0
+                              ? progress.cumulativeBytesLoaded /
+                                  progress.expectedTotalBytes!
+                              : null,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
           errorBuilder: (_, _, _) => fallbackWidget,
         ),
       ),
