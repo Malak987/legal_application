@@ -180,6 +180,8 @@ void main() {
         expect(find.byType(OnboardingScreen), findsNothing);
         expect(find.byType(HomePage), findsNothing);
 
+        // Splash itself does not issue duplicate profile reads while waiting.
+        expect(usersReads, 1);
         // Late completion (>10s of fake elapsed time) must still win the route.
         await tester.runAsync(() async {
           profileGate.complete(_profileOk());
@@ -194,7 +196,8 @@ void main() {
         expect(session.status, SessionStatus.signedIn);
         expect(find.byType(OnboardingScreen), findsNothing);
         expect(find.byType(SplashScreen), findsNothing);
-        expect(usersReads, 1);
+        // Home verifies the authenticated profile again when loading favorites.
+        expect(usersReads, 2);
       },
     );
 
@@ -269,7 +272,9 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 400));
 
-        expect(usersAttempts, 3);
+        // Third read is the manual retry; Home then verifies the profile once
+        // more when it loads the authenticated favorites list.
+        expect(usersAttempts, 4);
         expect(session.status, SessionStatus.signedIn);
         expect(find.byType(OnboardingScreen), findsNothing);
       },

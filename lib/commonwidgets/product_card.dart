@@ -5,7 +5,7 @@ import '../models/product_model.dart';
 import '../views/home/details.dart';
 import '../widgets/user_initials_avatar.dart';
 
-class ProductCard extends StatefulWidget {
+class ProductCard extends StatelessWidget {
   final String imagePath;
   final String name;
   final String price;
@@ -30,36 +30,23 @@ class ProductCard extends StatefulWidget {
   });
 
   @override
-  State<ProductCard> createState() => _ProductCardState();
-}
-
-class _ProductCardState extends State<ProductCard> {
-  late bool _isFavorited;
-
-  @override
-  void initState() {
-    super.initState();
-    _isFavorited = widget.isFavorited;
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final displayRating = widget.rating ?? widget.lawyer?.rating ?? 4.0;
-    final specialty = widget.lawyer?.specialty;
+    final displayRating = rating ?? lawyer?.rating ?? 4.0;
+    final specialty = lawyer?.specialty;
 
     return Semantics(
       button: true,
       child: GestureDetector(
         onTap:
-            widget.onTap ??
+            onTap ??
             () {
               Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder:
                       (_) => LegalServiceDetailsScreen(
-                        lawyer: widget.lawyer,
-                        lawyerId: widget.lawyer?.id,
+                        lawyer: lawyer,
+                        lawyerId: lawyer?.id,
                       ),
                 ),
               );
@@ -87,10 +74,10 @@ class _ProductCardState extends State<ProductCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Tooltip(
-                      message: widget.name,
+                      message: name,
                       excludeFromSemantics: true,
                       child: Text(
-                        widget.name,
+                        name,
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
@@ -146,7 +133,7 @@ class _ProductCardState extends State<ProductCard> {
                             ],
                           ),
                           Text(
-                            widget.price,
+                            price,
                             style: const TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.bold,
@@ -171,8 +158,8 @@ class _ProductCardState extends State<ProductCard> {
       fit: StackFit.expand,
       children: [
         PublicInitialsPortrait(
-          name: widget.name,
-          rawImage: widget.imagePath,
+          name: name,
+          rawImage: imagePath,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
         ),
         PositionedDirectional(
@@ -180,27 +167,20 @@ class _ProductCardState extends State<ProductCard> {
           end: 1,
           child: IconButton(
             tooltip:
-                widget.language == 'ar'
-                    ? (_isFavorited ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة')
-                    : (_isFavorited
+                language == 'ar'
+                    ? (isFavorited ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة')
+                    : (isFavorited
                         ? 'Remove from favorites'
                         : 'Add to favorites'),
             constraints: const BoxConstraints.tightFor(width: 48, height: 48),
             padding: const EdgeInsets.all(9),
             iconSize: 30,
-            onPressed: () {
-              setState(() {
-                _isFavorited = !_isFavorited;
-              });
-              if (widget.onFavoriteTap != null) {
-                widget.onFavoriteTap!();
-              }
-            },
+            onPressed: onFavoriteTap,
             icon: CircleAvatar(
               radius: 15,
               backgroundColor: Colors.white,
               child: Icon(
-                _isFavorited ? Icons.favorite : Icons.favorite_border,
+                isFavorited ? Icons.favorite : Icons.favorite_border,
                 size: 18,
                 color: Colors.redAccent,
               ),

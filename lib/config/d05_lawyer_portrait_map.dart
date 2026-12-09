@@ -113,7 +113,7 @@ String? d05VerifiedLawyerPortraitAsset(String? rawValue) {
   final sha16 = match.group(2)!;
   final ext = match.group(3)!;
   final canonicalObject =
-      'published/samaha-local-2026-11-02-visual/media_${entryId}_${sha16}.$ext';
+      'published/samaha-local-2026-11-02-visual/media_${entryId}_$sha16.$ext';
   final expectedAsset = 'assets/images/samaha/portrait_$entryId.$ext';
   return objectPath == canonicalObject && asset == expectedAsset
       ? asset

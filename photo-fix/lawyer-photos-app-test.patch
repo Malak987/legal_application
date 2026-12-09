@@ -1,0 +1,18 @@
+diff --git a/test/admin_portrait_compatibility_test.dart b/test/admin_portrait_compatibility_test.dart
+new file mode 100644
+index 0000000..b57ef32
+--- /dev/null
++++ b/test/admin_portrait_compatibility_test.dart
+@@ -0,0 +1,12 @@
++import 'package:flutter_test/flutter_test.dart';
++import '../lib/config/d05_lawyer_portrait_map.dart';
++import '../lib/services/public_image_url_resolver.dart';
++
++void main() {
++  test('dashboard portrait keys resolve to the public image, not a bundled old portrait', () {
++    const key = 'lawyer-portraits/portraits/0123456789abcdef0123456789abcdef.png';
++    expect(resolvePublicImageUrl(supabaseUrl: 'https://example.supabase.co', rawValue: key),
++        'https://example.supabase.co/storage/v1/object/public/$key');
++    expect(d05VerifiedLawyerPortraitAsset(key), isNull);
++  });
++}

@@ -194,7 +194,7 @@ void main() {
   );
 
   testWidgets(
-    'FavoriteScreen renders joined favorite lawyers through PublicInitialsPortrait without stock images',
+    'FavoriteScreen rejects non-allowlisted bundled portrait paths',
     (tester) async {
       tester.view.physicalSize = const Size(430, 900);
       tester.view.devicePixelRatio = 1;
@@ -222,7 +222,7 @@ void main() {
               <String, dynamic>{
                 'id': 'lawyer-1',
                 'name': 'Mona Hassan',
-                'image': 'images/lawyer2.png',
+                'image': 'images/other_person.png',
                 'specialty': 'Family law',
                 'price': 'EGP 500',
               },

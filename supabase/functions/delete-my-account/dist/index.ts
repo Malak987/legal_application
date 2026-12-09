@@ -310,15 +310,6 @@ export function createSelfDeleteAccountHandler(deps) {
   };
 }
 
-/**
- * delete-my-account — Supabase Edge Function (self-service account deletion).
- *
- * Deployed with JWT verification enabled (verify_jwt = true) *and* the token
- * re-verified here, so an unauthenticated caller is rejected twice over.
- *
- * The service-role key is read from the function's own secrets. It never
- * leaves this runtime and is never included in any response or log line.
- */
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';

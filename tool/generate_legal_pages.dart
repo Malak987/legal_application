@@ -186,7 +186,13 @@ String _escJs(String value) => jsonEncode(value);
 
 Future<void> main(List<String> args) async {
   final checkOnly = args.contains('--check');
-  final root = Directory.current.uri.resolve('../').toFilePath();
+  // Support both the standalone mobile repository and the legacy monorepo.
+  final parent = Directory.current.parent;
+  // A standalone checkout may be next to an unrelated admin_panel directory.
+  // Prefer its committed pages; only use the legacy layout when absent.
+  final inMonorepo = !Directory('legal_pages').existsSync() &&
+      Directory('${parent.path}/admin_panel').existsSync();
+  final root = inMonorepo ? parent.path : Directory.current.path;
   final iconFile = File('assets/brand/app_icon_128.png');
   final iconBytes =
       iconFile.existsSync()
@@ -219,7 +225,10 @@ Future<void> main(List<String> args) async {
     ),
   };
 
-  final targets = <String>['${root}legal_pages', '${root}admin_panel/web'];
+  final targets = <String>[
+    '$root/legal_pages',
+    if (inMonorepo) '$root/admin_panel/web',
+  ];
   var drifted = false;
   for (final dirPath in targets) {
     final dir = Directory(dirPath);
