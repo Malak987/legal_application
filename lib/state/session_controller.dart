@@ -6,6 +6,7 @@ import '../models/app_profile.dart';
 import '../services/api_client.dart';
 import '../services/app_repository.dart';
 import '../services/auth_service.dart';
+import '../services/user_cache_service.dart';
 
 /// Where the app is in the authentication lifecycle.
 enum SessionStatus {
@@ -75,26 +76,31 @@ class SessionController extends ChangeNotifier {
   SessionStatus _status = SessionStatus.resolving;
   AuthUser? _user;
   AppProfile? _profile;
+  CachedProfilePreview? _unverifiedPreview;
   String? _error;
-  String? _registrationErrorCode;
-  bool _registrationAccountCreated = false;
   bool _busy = false;
 
   SessionStatus get status => _status;
   AuthUser? get user => _user;
 
-  /// The live Supabase Auth identity, if any. Unlike [user], this can be set
-  /// while the profile is still unavailable, so callers can detect the
-  /// "Auth session exists but profile is not loaded" state.
-  AuthUser? get authUser => _auth.currentUser;
+  /// Current verified Supabase Auth identity (never set from profile cache).
+  AuthUser? get currentAuthUser => _auth.currentUser;
+
+  /// Server-verified profile. Non-null ONLY when [isSignedIn] is true; never
+  /// populated from local storage.
   AppProfile? get profile => _profile;
+
+  /// Display-only snapshot of the last server-verified labels stored on this
+  /// device while [SessionStatus.profileUnavailable] blocks access. Carries no
+  /// role and never grants authorization or access to protected screens.
+  CachedProfilePreview? get unverifiedProfilePreview => _unverifiedPreview;
+
+  /// Machine-readable code of the last failed auth/register operation.
+  String? get lastErrorCode => _lastErrorCode;
+  String? _lastErrorCode;
 
   /// Last user-facing error, if any. Cleared when a new attempt starts.
   String? get error => _error;
-
-  /// Safe structured registration result for UI messages (never raw server text).
-  String? get registrationErrorCode => _registrationErrorCode;
-  bool get registrationAccountCreated => _registrationAccountCreated;
 
   /// True while a sign-in/registration/refresh is in flight.
   bool get isBusy => _busy;
@@ -166,21 +172,12 @@ class SessionController extends ChangeNotifier {
       }
     } catch (error) {
       if (generation != _generation) return;
-      _restoring = false;
-      _user = null;
-      _profile = null;
-      if (error is AuthException && error.code == 'invalid-recovery-link') {
-        _status = SessionStatus.recoveryLinkInvalid;
-        _error = error.message;
-      } else {
-        _status = SessionStatus.signedOut;
-        _error = _describe(error);
-      }
-      notifyListeners();
+      _failAuthCallback(error);
     }
   }
 
   Future<void> _handleRecoveryLink(Uri uri) async {
+    final previousStatus = _status;
     final generation = ++_generation;
     _restoring = true;
     _status = SessionStatus.resolving;
@@ -192,23 +189,18 @@ class SessionController extends ChangeNotifier {
       _restoring = false;
       if (user == null) {
         // Ignore unrelated app links and restore the previously known state.
-        if (_profile != null) {
+        if (const {
+          SessionStatus.passwordRecovery,
+          SessionStatus.recoveryLinkInvalid,
+        }.contains(previousStatus)) {
+          _status = previousStatus;
+        } else if (_profile != null) {
           _status = SessionStatus.signedIn;
         } else if (_user == null) {
           _status = SessionStatus.signedOut;
         } else {
           _status = SessionStatus.profileUnavailable;
         }
-        notifyListeners();
-        return;
-      }
-      // A duplicate delivery of a code that was already exchanged resolves to
-      // the session that exchange installed. Re-walking the profile load would
-      // both duplicate a request and, because the generation was bumped above,
-      // leave the controller stuck in `resolving` if the read is skipped.
-      if (_profile != null && _user?.uid == user.uid) {
-        _status = SessionStatus.signedIn;
-        _error = null;
         notifyListeners();
         return;
       }
@@ -219,28 +211,50 @@ class SessionController extends ChangeNotifier {
       }
     } catch (error) {
       if (generation != _generation) return;
-      _restoring = false;
+      _failAuthCallback(error, previousStatus: previousStatus);
+    }
+  }
+
+  /// Only an explicitly classified recovery-link failure may enter
+  /// [SessionStatus.recoveryLinkInvalid] (which routes to ResetPasswordScreen).
+  /// A failed sign-up confirmation, a missing/unsupported callback type, or a
+  /// transient transport error never routes there. On a warm link it also
+  /// preserves any already-authenticated in-memory session so the controller
+  /// never falls out of sync with still-valid gateway tokens; with no session
+  /// (cold start) it reports [SessionStatus.signedOut] with the real message.
+  void _failAuthCallback(Object error, {SessionStatus? previousStatus}) {
+    _restoring = false;
+    if (error is AuthException && error.code == 'invalid-recovery-link') {
       _user = null;
       _profile = null;
-
-      // Only a recovery link belongs on the reset-password screen. A failed
-      // email-confirmation callback (expired or already-used link, missing
-      // PKCE verifier) must fall back to the sign-in flow with an explanation,
-      // not silently present a password-reset form.
-      final isRecoveryLink =
-          error is AuthException && error.code == 'invalid-recovery-link';
-      _status =
-          isRecoveryLink
-              ? SessionStatus.recoveryLinkInvalid
-              : SessionStatus.signedOut;
-      _error = _describe(error);
+      _unverifiedPreview = null;
+      _auth.api.clearApplicationUid();
+      _status = SessionStatus.recoveryLinkInvalid;
+      _error = error.message;
       notifyListeners();
+      return;
     }
+    if (previousStatus == SessionStatus.passwordRecovery && _user != null) {
+      _unverifiedPreview = null;
+      _status = SessionStatus.passwordRecovery;
+    } else if (_user != null) {
+      _status = _profile != null
+          ? SessionStatus.signedIn
+          : SessionStatus.profileUnavailable;
+    } else {
+      _profile = null;
+      _unverifiedPreview = null;
+      _auth.api.clearApplicationUid();
+      _status = SessionStatus.signedOut;
+    }
+    _error = _describe(error);
+    notifyListeners();
   }
 
   void _enterPasswordRecovery(AuthUser user) {
     _user = user;
     _profile = null;
+    _unverifiedPreview = null;
     _status = SessionStatus.passwordRecovery;
     _error = null;
     notifyListeners();
@@ -255,10 +269,7 @@ class SessionController extends ChangeNotifier {
       _enterPasswordRecovery(user);
       return;
     }
-    // Explicit sign-in/register/profile operations reconcile their own result.
-    // In particular, signup may emit null while reporting confirmation pending;
-    // processing that event here would supersede and erase the pending result.
-    if (_explicitOperation) return;
+    if (user != null && _explicitOperation) return;
     // The same account reported again (a token refresh, say) must not trigger
     // another profile read.
     if (user != null &&
@@ -273,6 +284,7 @@ class SessionController extends ChangeNotifier {
       _auth.api.clearApplicationUid();
       _user = null;
       _profile = null;
+      _unverifiedPreview = null;
       _error = null;
       _status = SessionStatus.signedOut;
       notifyListeners();
@@ -283,21 +295,26 @@ class SessionController extends ChangeNotifier {
     if (_user?.uid != user.uid) _auth.api.clearApplicationUid();
     _user = user;
     _profile = null;
+    _unverifiedPreview = null;
     _status = SessionStatus.resolving;
     _error = null;
     notifyListeners();
 
     try {
-      // SharedPreferences is mutable client state, not authorization evidence.
-      // Fail closed when the server profile cannot be verified; cached display
-      // data must never grant access or resurrect a previously privileged role.
+      // Supabase is the sole authority: only a live profile read + role check
+      // inside AuthService.loadProfile() may establish an authorized session.
       final profile = await _auth.loadProfile();
       if (generation != _generation) return;
       _profile = profile;
+      _unverifiedPreview = null;
       _status = SessionStatus.signedIn;
     } catch (error) {
       if (generation != _generation) return;
+      // Never convert a failed server read into signedIn from local storage.
+      // Keep protected screens closed and expose at most a display-only,
+      // explicitly unverified preview alongside the retryable error state.
       _profile = null;
+      _unverifiedPreview = _auth.getCachedProfilePreview(user.uid);
       _status = SessionStatus.profileUnavailable;
       _error = _describe(error);
     }
@@ -323,6 +340,7 @@ class SessionController extends ChangeNotifier {
 
       _user = _auth.currentUser;
       _profile = profile;
+      _unverifiedPreview = null;
       _status = SessionStatus.signedIn;
       _explicitOperation = false;
       _busy = false;
@@ -339,10 +357,16 @@ class SessionController extends ChangeNotifier {
         // The credential was rejected: there is no session to keep.
         _user = null;
         _profile = null;
+        _unverifiedPreview = null;
         _status = SessionStatus.signedOut;
       } else {
-        // Signed in, but the profile could not be read. Keep the session and
-        // report it, rather than pretending the sign-in failed.
+        // Auth accepted the credential, but the server profile is unverified.
+        // Keep the Auth UUID for retry, never a cached profile as authorized.
+        final uid = _user?.uid;
+        _profile = null;
+        _unverifiedPreview = uid == null
+            ? null
+            : _auth.getCachedProfilePreview(uid);
         _status = SessionStatus.profileUnavailable;
       }
       _error = _describe(error);
@@ -363,8 +387,7 @@ class SessionController extends ChangeNotifier {
     _explicitOperation = true;
     _busy = true;
     _error = null;
-    _registrationErrorCode = null;
-    _registrationAccountCreated = false;
+    _lastErrorCode = null;
     notifyListeners();
 
     try {
@@ -379,6 +402,7 @@ class SessionController extends ChangeNotifier {
 
       _user = _auth.currentUser;
       _profile = profile;
+      _unverifiedPreview = null;
       _status = SessionStatus.signedIn;
       _explicitOperation = false;
       _busy = false;
@@ -397,15 +421,15 @@ class SessionController extends ChangeNotifier {
           currentUser != null) {
         _user = currentUser;
         _profile = null;
+        _unverifiedPreview = _auth.getCachedProfilePreview(currentUser.uid);
         _status = SessionStatus.profileUnavailable;
       } else {
         _user = null;
         _profile = null;
+        _unverifiedPreview = null;
         _status = SessionStatus.signedOut;
       }
-      _registrationErrorCode = error is AuthException ? error.code : null;
-      _registrationAccountCreated =
-          error is AuthException && error.accountCreated;
+      _lastErrorCode = error is AuthException ? error.code : null;
       _error = _describe(error);
       _busy = false;
       notifyListeners();
@@ -413,8 +437,9 @@ class SessionController extends ChangeNotifier {
     }
   }
 
-  /// Re-reads the profile from the server and updates the local cache.
+  /// Re-reads the profile from Supabase and updates the display-only cache.
   Future<void> refreshProfile() async {
+    final wasSignedIn = _status == SessionStatus.signedIn && _profile != null;
     final generation = ++_generation;
     _explicitOperation = true;
     _busy = true;
@@ -423,18 +448,32 @@ class SessionController extends ChangeNotifier {
       final profile = await _auth.loadProfile();
       if (generation != _generation) return;
       _profile = profile;
+      _unverifiedPreview = null;
       _status = SessionStatus.signedIn;
       _error = null;
-      // Update the local cache with fresh data.
+      // loadProfile() already cached display labels after server verification;
+      // keep the explicit update for custom AuthService implementations.
       if (profile.uid.trim().isNotEmpty) {
         _auth.cacheProfile(profile);
       }
     } catch (error) {
       if (generation != _generation) return;
-      _status =
-          _user == null
-              ? SessionStatus.signedOut
-              : SessionStatus.profileUnavailable;
+      final uid = _user?.uid;
+      if (uid == null || _auth.currentUser == null) {
+        _user = null;
+        _profile = null;
+        _unverifiedPreview = null;
+        _status = SessionStatus.signedOut;
+      } else if (wasSignedIn) {
+        // This session was already verified live by Supabase earlier in this
+        // process; a failed refresh surfaces the error without fabricating
+        // data from disk or falsely revoking a still-valid Auth session.
+        _status = SessionStatus.signedIn;
+      } else {
+        _profile = null;
+        _unverifiedPreview ??= _auth.getCachedProfilePreview(uid);
+        _status = SessionStatus.profileUnavailable;
+      }
       _error = _describe(error);
     } finally {
       // Only the operation that still owns the state clears the flags; a
@@ -488,6 +527,8 @@ class SessionController extends ChangeNotifier {
       address: updated.address,
       onboardingStatus: updated.onboardingStatus,
     );
+    _unverifiedPreview = null;
+    _auth.cacheProfile(_profile!);
     notifyListeners();
   }
 
@@ -521,138 +562,79 @@ class SessionController extends ChangeNotifier {
     );
   }
 
+  /// Permanently deletes the caller's account after re-authenticating with
+  /// their current password, then wipes every local session and cached profile.
+  ///
+  /// Requires the deployed `delete-my-account` Supabase Edge Function.
+  Future<void> deleteAccount({required String password}) async {
+    if (!isSignedIn) {
+      throw AuthException('You are not signed in.');
+    }
+    final email = (_auth.currentUser?.email ?? _profile?.email ?? '').trim();
+    if (email.isEmpty) {
+      throw AuthException('This account has no email address.');
+    }
+    _explicitOperation = true;
+    _busy = true;
+    _error = null;
+    _lastErrorCode = null;
+    notifyListeners();
+    try {
+      // A fresh password grant both verifies the person holding the device and
+      // rotates the access token used for the deletion request.
+      await _auth.signIn(email: email, password: password);
+      await repository.deleteMyAccount();
+    } catch (error) {
+      final authRevoked = error is ApiException && error.authRevoked == true;
+      final described = _describe(error);
+      final code =
+          error is AuthException
+              ? error.code
+              : (error is ApiException ? error.code : null);
+      if (authRevoked) {
+        // The server already deleted/revoked the Auth identity before a later
+        // verification step failed (e.g. PROFILE_PURGE_UNVERIFIED). Retaining
+        // local user/profile state, cached profile, or the refresh token would
+        // falsely present the account as still signed in and usable.
+        await signOut();
+      }
+      _lastErrorCode = code;
+      _error = described;
+      _busy = false;
+      _explicitOperation = false;
+      notifyListeners();
+      rethrow;
+    }
+    await signOut();
+  }
+
   /// Signs out of Supabase Auth, clears every cached value, and removes
   /// the local profile cache so the next user sees a clean state.
   Future<void> signOut() async {
     _restoring = false;
     _generation++; // discard any in-flight profile read
     _explicitOperation = false;
+    final previousUid = _user?.uid ?? _auth.currentUser?.uid ?? _profile?.uid;
     try {
       await _auth.signOut();
     } catch (_) {
       // Local state is cleared regardless: the UI must not stay "signed in"
-      // because the network was down.
+      // because the network was down or the account was already deleted.
     }
     _user = null;
     _profile = null;
+    _unverifiedPreview = null;
     _error = null;
+    _lastErrorCode = null;
     _busy = false;
     _status = SessionStatus.signedOut;
 
-    // Remove the cached profile for the signed-out user.
-    final user = _auth.currentUser;
-    if (user != null) {
-      _auth.clearCachedProfile(user.uid);
+    // Capture the UID before sign-out above: afterwards currentUser is null.
+    if (previousUid != null && previousUid.isNotEmpty) {
+      unawaited(_auth.clearCachedProfile(previousUid));
     }
 
     notifyListeners();
-  }
-
-  /// True while a self-service account deletion is in flight.
-  ///
-  /// The profile screen uses it to disable the destructive action, which is
-  /// the actual double-submission guard (a second tap cannot start a second
-  /// request while the first one is unresolved).
-  bool get isDeletingAccount => _deletingAccount;
-  bool _deletingAccount = false;
-
-  /// The user id whose account was deleted in this app run.
-  ///
-  /// Set only after the server confirmed the deletion. It lets the UI tell a
-  /// finished deletion apart from an ordinary sign-out, and it is the marker
-  /// that a stale refresh token must never be allowed to resurrect.
-  String? get deletedAccountUid => _deletedAccountUid;
-  String? _deletedAccountUid;
-
-  /// Permanently deletes the signed-in account through the Supabase Edge
-  /// Function and clears every trace of the session locally.
-  ///
-  /// Returns `true` on confirmed deletion. Returns `false` (and leaves the
-  /// session untouched) when the server refused or the network failed, so the
-  /// caller must not navigate as if the account were gone.
-  ///
-  /// Authorisation lives entirely on the server: the request carries no user
-  /// id, and the function deletes only the JWT subject's own Auth account.
-  Future<bool> deleteAccount() async {
-    if (!isSignedIn) {
-      throw AuthException('You are not signed in.');
-    }
-    if (_deletingAccount) return false;
-
-    final deletingUser = _user;
-    final deletingProfileUid = _profile?.uid;
-    _deletingAccount = true;
-    _error = null;
-    notifyListeners();
-
-    try {
-      await _auth.api.deleteMyAccount();
-
-      // From here on the account no longer exists. Clear local credentials and
-      // cached state before touching navigation so no stale token survives.
-      _restoring = false;
-      _generation++;
-      _explicitOperation = false;
-      _deletedAccountUid = deletingUser?.uid ?? deletingProfileUid;
-      try {
-        await _auth.signOut();
-      } catch (_) {
-        // The Auth user is gone; a failing logout call must not resurrect it.
-      }
-      if (deletingUser != null) {
-        try {
-          await _auth.clearCachedProfile(deletingUser.uid);
-        } catch (_) {}
-      }
-      if (deletingProfileUid != null && deletingProfileUid != deletingUser?.uid) {
-        try {
-          await _auth.clearCachedProfile(deletingProfileUid);
-        } catch (_) {}
-      }
-
-      _user = null;
-      _profile = null;
-      _error = null;
-      _status = SessionStatus.signedOut;
-      return true;
-    } on ApiException catch (error) {
-      _error = _deletionMessage(error);
-      return false;
-    } on AuthException catch (error) {
-      _error = error.message;
-      return false;
-    } catch (_) {
-      _error = 'Something went wrong. Please try again.';
-      return false;
-    } finally {
-      _deletingAccount = false;
-      _busy = false;
-      notifyListeners();
-    }
-  }
-
-  /// Maps the server's structured deletion codes to an explainable message.
-  /// Unknown codes never surface raw server text.
-  static String _deletionMessage(ApiException error) {
-    switch (error.code) {
-      case 'AUTHENTICATION_REQUIRED':
-      case 'INVALID_SESSION':
-        return 'Your session has expired. Sign in again and retry.';
-      case 'OWNER_ACCOUNT_PROTECTED':
-        return 'The owner account cannot be deleted from the app.';
-      case 'ADMIN_ACCOUNT_PROTECTED':
-        return 'Administrator accounts must be removed by another administrator.';
-      case 'LAWYER_PROFILE_REQUIRES_DEACTIVATION':
-        return 'Deactivate or reassign your public lawyer profile before deleting the account.';
-      case 'ACCOUNT_DELETE_FAILED':
-      case 'PROFILE_ANONYMISATION_FAILED':
-      case 'PROFILE_DETACH_UNVERIFIED':
-        return 'Your account could not be deleted. Nothing was removed; please try again.';
-      case 'TARGET_NOT_ALLOWED':
-        return 'Only your own account can be deleted.';
-      default:
-        return _describe(error);
-    }
   }
 
   static String _describe(Object error) {
@@ -663,7 +645,7 @@ class SessionController extends ChangeNotifier {
         // already phrased it for the user.
         return error.message;
       }
-      if (error.isTransient) {
+      if (error.isTransient && !error.hasActionableServerMessage) {
         return 'Could not reach the server. Check your connection and retry.';
       }
       return error.message;

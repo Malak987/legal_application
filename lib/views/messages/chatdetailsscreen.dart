@@ -10,6 +10,7 @@ import '../../services/chat_realtime.dart';
 import '../../state/session_scope.dart';
 import '../../widgets/detailstext1.dart';
 import '../../widgets/detailstext2.dart';
+import '../../widgets/user_initials_avatar.dart';
 
 /// Conversation thread backed by Supabase chat/message queries and RPCs.
 ///
@@ -25,7 +26,7 @@ class ChatDetailsScreen extends StatefulWidget {
     super.key,
     this.chatId = '',
     this.userName = 'Conversation',
-    this.avatarUrl = 'images/c3.png',
+    this.avatarUrl = '',
     this.realtimeEvents,
     this.enablePolling = false,
   });
@@ -542,9 +543,10 @@ class _ChatDetailsScreenState extends State<ChatDetailsScreen> {
             child: const Icon(Icons.arrow_back, color: Colors.white, size: 26),
           ),
           const SizedBox(width: 12),
-          CircleAvatar(
+          UserInitialsAvatar(
+            name: _resolvedTitle.isNotEmpty ? _resolvedTitle : widget.userName,
+            imageUrl: widget.avatarUrl,
             radius: 22,
-            backgroundImage: AssetImage(widget.avatarUrl),
           ),
           const SizedBox(width: 14),
           Expanded(

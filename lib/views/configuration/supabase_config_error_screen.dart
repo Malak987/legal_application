@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../config/supabase_client_config.dart';
 import '../../constants/colors.dart';
-import '../samaha/samaha_entry_point.dart';
 
 /// Root app shown when the compiled Supabase configuration is invalid.
 ///
@@ -107,7 +106,14 @@ class SupabaseConfigErrorScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 20),
-                      const SamahaDirectoryEntryButton(),
+                      Text(
+                        'The public Samaha Group directory is also served from '
+                        'Supabase and has no bundled fallback. Fix the compiled '
+                        'configuration below to load it.',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: AppColors.text2Color,
+                        ),
+                      ),
                       const SizedBox(height: 20),
                       Text('How to fix', style: textTheme.titleMedium),
                       const SizedBox(height: 8),

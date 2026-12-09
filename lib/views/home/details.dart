@@ -10,22 +10,21 @@ import '../messages/chatdetailsscreen.dart';
 import '../../widgets/custombtn.dart';
 import '../../widgets/detailstext1.dart';
 import '../../widgets/detailstext2.dart';
+import '../../widgets/user_initials_avatar.dart';
 import '../availablitycalendar/avaialblity_calendar.dart';
 import '../messages/chat_screen.dart';
 import '../reviews/reviews.dart';
 
-/// Lawyer profile and service details backed by the public lawyer catalogue,
-/// legacy reviews/availability routes, and the legacy or opt-in Supabase
-/// favorites adapter.
+/// Lawyer profile and service details backed exclusively by Supabase:
+/// public `lawyers` / `public_reviews` PostgREST reads, availability via
+/// `rpc_refresh_lawyer_availability` (signed-in) or `availability` (public),
+/// and caller-scoped `favorites`. Secondary read failures are surfaced with
+/// localized retry actions and are never presented as confirmed empty lists.
 class LegalServiceDetailsScreen extends StatefulWidget {
   final Product? lawyer;
   final String? lawyerId;
 
-  const LegalServiceDetailsScreen({
-    super.key,
-    this.lawyer,
-    this.lawyerId,
-  });
+  const LegalServiceDetailsScreen({super.key, this.lawyer, this.lawyerId});
 
   @override
   State<LegalServiceDetailsScreen> createState() =>
@@ -37,11 +36,37 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
   List<Map<String, dynamic>> _reviews = const <Map<String, dynamic>>[];
   List<LawyerAvailability> _availability = const <LawyerAvailability>[];
   String? _favoriteId;
+  String? _reviewsError;
+  String? _availabilityError;
+  String? _favoritesError;
+  bool _retryingReviews = false;
+  bool _retryingAvailability = false;
   bool _togglingFavorite = false;
   bool _startingChat = false;
   bool _loading = true;
   String? _error;
   bool _initialized = false;
+
+  bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
+
+  /// Keeps actionable non-transient server messages; phrases transport and
+  /// unexpected failures in the active locale instead of silently faking `[]`.
+  String _describeSectionError(
+    Object error, {
+    required String enFallback,
+    required String arFallback,
+  }) {
+    if (error is ApiException) {
+      if (error.statusCode == 0 ||
+          (error.isTransient && !error.hasActionableServerMessage)) {
+        return _isArabic
+            ? 'تعذّر الوصول إلى الخادم. تحقق من الاتصال وأعد المحاولة.'
+            : 'Could not reach the server. Check your connection and retry.';
+      }
+      return error.message;
+    }
+    return _isArabic ? arFallback : enFallback;
+  }
 
   @override
   void didChangeDependencies() {
@@ -56,6 +81,9 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _reviewsError = null;
+      _availabilityError = null;
+      _favoritesError = null;
     });
 
     final session = SessionScope.read(context);
@@ -90,17 +118,30 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
       var reviews = const <Map<String, dynamic>>[];
       var availability = const <LawyerAvailability>[];
       String? favId;
+      String? reviewsError;
+      String? availabilityError;
+      String? favoritesError;
 
       if (targetId.isNotEmpty) {
         try {
           reviews = await repo.fetchReviews(lawyerId: targetId);
-        } catch (_) {
+        } catch (error) {
           reviews = const <Map<String, dynamic>>[];
+          reviewsError = _describeSectionError(
+            error,
+            enFallback: 'Could not load reviews. Please try again.',
+            arFallback: 'تعذّر تحميل المراجعات. حاول مرة أخرى.',
+          );
         }
         try {
           availability = await repo.fetchAvailability(targetId);
-        } catch (_) {
+        } catch (error) {
           availability = const <LawyerAvailability>[];
+          availabilityError = _describeSectionError(
+            error,
+            enFallback: 'Could not load availability. Please try again.',
+            arFallback: 'تعذّر تحميل المواعيد المتاحة. حاول مرة أخرى.',
+          );
         }
         if (session.isSignedIn) {
           try {
@@ -111,7 +152,13 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                 break;
               }
             }
-          } catch (_) {}
+          } catch (error) {
+            favoritesError = _describeSectionError(
+              error,
+              enFallback: 'Could not verify favorites. Please try again.',
+              arFallback: 'تعذّر التحقق من المفضلة. حاول مرة أخرى.',
+            );
+          }
         }
       }
 
@@ -121,6 +168,9 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
         _reviews = reviews;
         _availability = availability;
         _favoriteId = favId;
+        _reviewsError = reviewsError;
+        _availabilityError = availabilityError;
+        _favoritesError = favoritesError;
         _loading = false;
       });
     } on ApiException catch (e) {
@@ -135,6 +185,62 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
         _error = 'Could not load lawyer details. Please try again.';
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _retryReviews() async {
+    final lawyerId = (_lawyer?.id ?? widget.lawyerId ?? '').trim();
+    if (lawyerId.isEmpty || _retryingReviews) return;
+    setState(() {
+      _retryingReviews = true;
+      _reviewsError = null;
+    });
+    try {
+      final rows = await SessionScope.read(
+        context,
+      ).repository.fetchReviews(lawyerId: lawyerId);
+      if (!mounted) return;
+      setState(() => _reviews = rows);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _reviews = const <Map<String, dynamic>>[];
+        _reviewsError = _describeSectionError(
+          error,
+          enFallback: 'Could not load reviews. Please try again.',
+          arFallback: 'تعذّر تحميل المراجعات. حاول مرة أخرى.',
+        );
+      });
+    } finally {
+      if (mounted) setState(() => _retryingReviews = false);
+    }
+  }
+
+  Future<void> _retryAvailability() async {
+    final lawyerId = (_lawyer?.id ?? widget.lawyerId ?? '').trim();
+    if (lawyerId.isEmpty || _retryingAvailability) return;
+    setState(() {
+      _retryingAvailability = true;
+      _availabilityError = null;
+    });
+    try {
+      final rows = await SessionScope.read(
+        context,
+      ).repository.fetchAvailability(lawyerId);
+      if (!mounted) return;
+      setState(() => _availability = rows);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _availability = const <LawyerAvailability>[];
+        _availabilityError = _describeSectionError(
+          error,
+          enFallback: 'Could not load availability. Please try again.',
+          arFallback: 'تعذّر تحميل المواعيد المتاحة. حاول مرة أخرى.',
+        );
+      });
+    } finally {
+      if (mounted) setState(() => _retryingAvailability = false);
     }
   }
 
@@ -155,8 +261,22 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
     final messenger = ScaffoldMessenger.of(context);
 
     try {
-      if (_favoriteId != null && _favoriteId!.isNotEmpty) {
-        await repo.removeFavorite(_favoriteId!);
+      var existingFavId = _favoriteId;
+      if ((existingFavId == null || existingFavId.isEmpty) &&
+          _favoritesError != null) {
+        // Initial favorites read failed: never guess add vs remove. Verify
+        // with Supabase first so an existing favorite is removed, not re-added.
+        final favs = await repo.fetchFavorites(repo.currentUid ?? '');
+        for (final row in favs) {
+          if (row['lawyerId']?.toString() == lawyerId) {
+            existingFavId = row['id']?.toString();
+            break;
+          }
+        }
+        if (mounted) setState(() => _favoritesError = null);
+      }
+      if (existingFavId != null && existingFavId.isNotEmpty) {
+        await repo.removeFavorite(existingFavId);
         if (!mounted) return;
         setState(() => _favoriteId = null);
         messenger.showSnackBar(
@@ -198,7 +318,8 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
   /// The server resolves the lawyer's linked account and checks the caller's
   /// role; the client never supplies a user id.
   Future<void> _openChat() async {
-    final lawyerId = (_lawyer?.id ?? widget.lawyer?.id ?? widget.lawyerId ?? '').trim();
+    final lawyerId =
+        (_lawyer?.id ?? widget.lawyer?.id ?? widget.lawyerId ?? '').trim();
     if (lawyerId.isEmpty || _startingChat) return;
     final session = SessionScope.read(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -210,7 +331,9 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
     }
     setState(() => _startingChat = true);
     try {
-      final chat = await session.repository.startChatWithLawyer(lawyerId: lawyerId);
+      final chat = await session.repository.startChatWithLawyer(
+        lawyerId: lawyerId,
+      );
       final chatId = chat['id']?.toString() ?? '';
       if (chatId.isEmpty) {
         throw ApiException.invalidResponse('The conversation was not created.');
@@ -220,12 +343,13 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => ChatDetailsScreen(
-            chatId: chatId,
-            userName: name.isEmpty ? 'Lawyer' : name,
-            realtimeEvents: ChatRealtimeScope.maybeOf(context)?.events,
-            enablePolling: true,
-          ),
+          builder:
+              (_) => ChatDetailsScreen(
+                chatId: chatId,
+                userName: name.isEmpty ? 'Lawyer' : name,
+                realtimeEvents: ChatRealtimeScope.maybeOf(context)?.events,
+                enablePolling: true,
+              ),
         ),
       );
     } on ApiException catch (e) {
@@ -233,7 +357,9 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
     } catch (_) {
       if (mounted) {
         messenger.showSnackBar(
-          const SnackBar(content: Text('Could not open the conversation. Please retry.')),
+          const SnackBar(
+            content: Text('Could not open the conversation. Please retry.'),
+          ),
         );
       }
     } finally {
@@ -245,9 +371,7 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.bgColor,
-      body: SafeArea(
-        child: _buildContent(),
-      ),
+      body: SafeArea(child: _buildContent()),
     );
   }
 
@@ -309,12 +433,14 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
     }
 
     final name = lawyer.name.isEmpty ? 'Lawyer' : lawyer.name;
-    final specialty = (lawyer.specialty ?? '').trim().isEmpty
-        ? 'Legal Consultation'
-        : lawyer.specialty!.trim();
-    final location = (lawyer.location ?? '').trim().isEmpty
-        ? 'Location not specified'
-        : lawyer.location!.trim();
+    final specialty =
+        (lawyer.specialty ?? '').trim().isEmpty
+            ? 'Legal Consultation'
+            : lawyer.specialty!.trim();
+    final location =
+        (lawyer.location ?? '').trim().isEmpty
+            ? 'Location not specified'
+            : lawyer.location!.trim();
     final price =
         lawyer.price.trim().isEmpty ? 'Contact for pricing' : lawyer.price;
     final rating = lawyer.rating ?? 0.0;
@@ -331,7 +457,11 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
               SizedBox(
                 width: double.infinity,
                 height: 260,
-                child: _LawyerBannerImage(path: lawyer.imagePath),
+                child: PublicInitialsPortrait(
+                  name: name,
+                  rawImage: lawyer.imagePath,
+                  height: 260,
+                ),
               ),
               Positioned(
                 top: 15,
@@ -349,21 +479,22 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                 right: 15,
                 child: CircleAvatar(
                   backgroundColor: Colors.white,
-                  child: _togglingFavorite
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : IconButton(
-                          icon: Icon(
-                            isFavorited
-                                ? Icons.favorite
-                                : Icons.favorite_border,
-                            color: Colors.redAccent,
+                  child:
+                      _togglingFavorite
+                          ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                          : IconButton(
+                            icon: Icon(
+                              isFavorited
+                                  ? Icons.favorite
+                                  : Icons.favorite_border,
+                              color: Colors.redAccent,
+                            ),
+                            onPressed: _toggleFavorite,
                           ),
-                          onPressed: _toggleFavorite,
-                        ),
                 ),
               ),
             ],
@@ -398,19 +529,26 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    Text1(
-                      text1: price,
-                      size: 20,
-                      color: AppColors.buttonColor,
-                    ),
+                    Text1(text1: price, size: 20, color: AppColors.buttonColor),
                     const Spacer(),
                     const Icon(Icons.star, color: Colors.amber, size: 20),
                     const SizedBox(width: 4),
-                    Text1(
-                      text1: rating > 0
-                          ? '${rating.toStringAsFixed(1)} (${_reviews.length} review${_reviews.length == 1 ? '' : 's'})'
-                          : 'New (${_reviews.length} reviews)',
-                      size: 15,
+                    Flexible(
+                      child: Text1(
+                        text1:
+                            _reviewsError != null
+                                ? (rating > 0
+                                    ? (_isArabic
+                                        ? '${rating.toStringAsFixed(1)} (المراجعات غير متاحة)'
+                                        : '${rating.toStringAsFixed(1)} (reviews unavailable)')
+                                    : (_isArabic
+                                        ? 'المراجعات غير متاحة'
+                                        : 'Reviews unavailable'))
+                                : rating > 0
+                                ? '${rating.toStringAsFixed(1)} (${_reviews.length} review${_reviews.length == 1 ? '' : 's'})'
+                                : 'New (${_reviews.length} reviews)',
+                        size: 15,
+                      ),
                     ),
                   ],
                 ),
@@ -420,9 +558,10 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                 const Text1(text1: 'About Lawyer', size: 18),
                 const SizedBox(height: 6),
                 Text2(
-                  text2: bio.isNotEmpty
-                      ? bio
-                      : '$name specializes in $specialty and provides legal consultation and representation.',
+                  text2:
+                      bio.isNotEmpty
+                          ? bio
+                          : '$name specializes in $specialty and provides legal consultation and representation.',
                 ),
                 const SizedBox(height: 14),
                 const Text1(text1: 'Details & Availability', size: 18),
@@ -432,45 +571,82 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                 _buildDetailPoint('Specialty: $specialty'),
                 _buildDetailPoint('Location: $location'),
                 _buildDetailPoint(
-                  _availability.isEmpty
+                  _availabilityError != null
+                      ? (_isArabic
+                          ? 'المواعيد المتاحة: تعذّر التحميل'
+                          : 'Availability: could not be loaded')
+                      : _availability.isEmpty
                       ? 'Availability: Check calendar for open dates'
                       : 'Availability: ${_availability.length} published date(s) open for booking',
                 ),
+                if (_availabilityError != null)
+                  _buildSectionError(
+                    key: const ValueKey('availability-section-error'),
+                    title:
+                        _isArabic
+                            ? 'تعذّر تحميل المواعيد المتاحة'
+                            : 'Could not load availability',
+                    message: _availabilityError!,
+                    retrying: _retryingAvailability,
+                    onRetry: _retryAvailability,
+                    retryLabel:
+                        _isArabic
+                            ? 'إعادة تحميل المواعيد'
+                            : 'Retry availability',
+                  ),
                 const SizedBox(height: 16),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text1(text1: 'Client Reviews', size: 18),
-                    TextButton(
-                      onPressed: () async {
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ReviewsScreen(
-                              lawyerId: lawyer.id,
-                              lawyerName: name,
+                    const Expanded(
+                      child: Text1(text1: 'Client Reviews', size: 18),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: TextButton(
+                        onPressed: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder:
+                                  (_) => ReviewsScreen(
+                                    lawyerId: lawyer.id,
+                                    lawyerName: name,
+                                  ),
                             ),
-                          ),
-                        );
-                        if (mounted) _load();
-                      },
-                      child: const Text('See All / Write Review'),
+                          );
+                          if (mounted) _load();
+                        },
+                        child: const Text(
+                          'See All / Write Review',
+                          textAlign: TextAlign.end,
+                        ),
+                      ),
                     ),
                   ],
                 ),
-                if (_reviews.isEmpty)
+                if (_reviewsError != null)
+                  _buildSectionError(
+                    key: const ValueKey('reviews-section-error'),
+                    title:
+                        _isArabic
+                            ? 'تعذّر تحميل المراجعات'
+                            : 'Could not load reviews',
+                    message: _reviewsError!,
+                    retrying: _retryingReviews,
+                    onRetry: _retryReviews,
+                    retryLabel:
+                        _isArabic ? 'إعادة تحميل المراجعات' : 'Retry reviews',
+                  )
+                else if (_reviews.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text2(
-                      text2: 'No reviews yet for this lawyer.',
-                    ),
+                    child: Text2(text2: 'No reviews yet for this lawyer.'),
                   )
                 else
                   ..._reviews.take(3).map((r) {
                     final reviewer =
                         (r['userName']?.toString() ?? 'Client').trim();
-                    final rRating =
-                        (r['rating'] as num?)?.toDouble() ?? 5.0;
+                    final rRating = (r['rating'] as num?)?.toDouble() ?? 5.0;
                     final comment = (r['comment']?.toString() ?? '').trim();
                     return Card(
                       color: Colors.white,
@@ -493,12 +669,13 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                             ),
                           ],
                         ),
-                        subtitle: comment.isEmpty
-                            ? null
-                            : Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Text2(text2: comment),
-                              ),
+                        subtitle:
+                            comment.isEmpty
+                                ? null
+                                : Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text2(text2: comment),
+                                ),
                       ),
                     );
                   }),
@@ -508,13 +685,16 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: _startingChat ? null : _openChat,
-                        icon: _startingChat
-                            ? const SizedBox(
-                                height: 16,
-                                width: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.chat_bubble_outline),
+                        icon:
+                            _startingChat
+                                ? const SizedBox(
+                                  height: 16,
+                                  width: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                                : const Icon(Icons.chat_bubble_outline),
                         label: const Text('Message lawyer'),
                       ),
                     ),
@@ -527,11 +707,11 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (_) =>
-                                  AvailabilityCalendarScheduleScreen(
-                                lawyerId: lawyer.id,
-                                lawyerName: name,
-                              ),
+                              builder:
+                                  (_) => AvailabilityCalendarScheduleScreen(
+                                    lawyerId: lawyer.id,
+                                    lawyerName: name,
+                                  ),
                             ),
                           );
                         },
@@ -542,16 +722,81 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const ChatScreen()),
-                    ),
+                    onPressed:
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const ChatScreen()),
+                        ),
                     icon: const Icon(Icons.forum_outlined, size: 18),
                     label: const Text('View all conversations'),
                   ),
                 ),
                 const SizedBox(height: 20),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Inline failure card for one secondary section (reviews or availability).
+  /// Shown ONLY when Supabase failed; never used for a confirmed empty list.
+  Widget _buildSectionError({
+    required Key key,
+    required String title,
+    required String message,
+    required bool retrying,
+    required VoidCallback onRetry,
+    required String retryLabel,
+  }) {
+    return Container(
+      key: key,
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.red.shade50,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.red.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.error_outline, size: 18, color: Colors.red.shade700),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    color: Colors.red.shade800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            message,
+            style: const TextStyle(fontSize: 13, color: AppColors.text2Color),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: retrying ? null : onRetry,
+              icon:
+                  retrying
+                      ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                      : const Icon(Icons.refresh, size: 18),
+              label: Text(retryLabel),
             ),
           ),
         ],
@@ -573,37 +818,6 @@ class _LegalServiceDetailsScreenState extends State<LegalServiceDetailsScreen> {
           Expanded(child: Text2(text2: text)),
         ],
       ),
-    );
-  }
-}
-
-class _LawyerBannerImage extends StatelessWidget {
-  const _LawyerBannerImage({required this.path});
-
-  final String path;
-
-  @override
-  Widget build(BuildContext context) {
-    final fallback = Image.asset(
-      'images/lawyer2.png',
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => Container(
-        color: AppColors.bgColor,
-        child: const Icon(Icons.person, size: 64, color: AppColors.text3Color),
-      ),
-    );
-    if (path.isEmpty) return fallback;
-    if (path.startsWith('http')) {
-      return Image.network(
-        path,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => fallback,
-      );
-    }
-    return Image.asset(
-      path,
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => fallback,
     );
   }
 }

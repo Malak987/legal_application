@@ -1,11 +1,8 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
-import 'dart:math' as math;
-import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' show sha256;
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
@@ -69,259 +66,6 @@ class SecureAuthSessionStore implements AuthSessionStore {
   Future<void> clear() => _storage.delete(key: _key);
 }
 
-/// Storage for the PKCE `code_verifier` that must survive the gap between
-/// `POST /auth/v1/signup` and the email-confirmation callback.
-///
-/// The verifier is a bearer-equivalent secret for the duration of the flow:
-/// anybody who has it *and* the authorization code can exchange that code for
-/// the user's session. It is therefore kept in the platform keystore rather
-/// than `SharedPreferences`, and it is removed only after a successful token
-/// exchange (or when a new signup supersedes it).
-/// The narrow keystore surface [SecurePkceVerifierStore] needs.
-///
-/// Exists so the isolation logic can be exercised against an in-memory
-/// implementation without mocking all of `flutter_secure_storage`.
-abstract interface class PkceKeystore {
-  Future<Map<String, String>> readAll();
-  Future<void> write(String key, String value);
-  Future<void> delete(String key);
-}
-
-class _FlutterPkceKeystore implements PkceKeystore {
-  const _FlutterPkceKeystore();
-
-  static const FlutterSecureStorage _storage = FlutterSecureStorage();
-
-  @override
-  Future<Map<String, String>> readAll() => _storage.readAll();
-
-  @override
-  Future<void> write(String key, String value) =>
-      _storage.write(key: key, value: value);
-
-  @override
-  Future<void> delete(String key) => _storage.delete(key: key);
-}
-
-/// The authorization request a PKCE verifier belongs to.
-///
-/// Signup and password recovery are independent flows: a pending email
-/// confirmation and a pending password reset must be able to coexist, because
-/// neither can be completed without its own verifier.
-enum PkceFlowPurpose { signup, recovery }
-
-/// One pending authorization request and the verifier that completes it.
-///
-/// [id] is unique per [PkceVerifierStore.save] call, which is what makes
-/// removal *ownership-conditional*: an operation can only ever delete the row
-/// it created, never a newer one belonging to a different operation.
-class PendingPkceFlow {
-  const PendingPkceFlow({
-    required this.id,
-    required this.purpose,
-    required this.verifier,
-    this.createdAtMs = 0,
-  });
-
-  final String id;
-  final PkceFlowPurpose purpose;
-
-  /// The `code_verifier`. Empty when the stored value was corrupt or
-  /// unreadable; such a flow is skipped rather than used as a guess.
-  final String verifier;
-
-  /// Ordering only: the newest flow is the most likely match for a callback.
-  final int createdAtMs;
-
-  bool get isUsable => verifier.isNotEmpty;
-
-  @override
-  String toString() =>
-      'PendingPkceFlow(${purpose.name}, usable: $isUsable)'; // never the value
-}
-
-/// Storage for pending PKCE `code_verifier` values.
-///
-/// Contract, and why it is shaped this way:
-///
-/// * **One row per flow, never one shared slot.** A valid `code_verifier` is
-///   bearer-equivalent for as long as its authorization code lives. Keeping
-///   signup and recovery in separate rows means starting one flow cannot
-///   destroy the other's ability to finish.
-/// * **`save` returns the created row.** The caller keeps [PendingPkceFlow.id]
-///   and rolls back with exactly that id, so a rollback can never overwrite a
-///   newer flow written by another operation.
-/// * **`remove` takes an id and is idempotent.** No "clear everything" verb is
-///   exposed, so no code path can mass-delete another flow's verifier.
-/// * **`readAll` may throw.** Callers must fail closed and never fabricate a
-///   verifier when storage is unreadable.
-abstract interface class PkceVerifierStore {
-  /// Every pending flow, newest first. May throw if storage is unreadable.
-  Future<List<PendingPkceFlow>> readAll();
-
-  /// Persists [verifier] under a fresh unique id for [purpose].
-  Future<PendingPkceFlow> save(PkceFlowPurpose purpose, String verifier);
-
-  /// Removes exactly one flow. No-op when the id is already gone.
-  Future<void> remove(String id);
-}
-
-/// Keystore-backed [PkceVerifierStore].
-///
-/// Each flow is a separate entry under [keyPrefix], so writers of different
-/// flows never share a key and therefore cannot clobber each other — including
-/// across processes. Values are JSON so the timestamp used for newest-first
-/// ordering travels with the verifier.
-///
-/// Limitations (deliberate, see docs/AUTH_PKCE_ARCHITECTURE.md):
-/// * No cross-process mutex. Instead, correctness comes from per-flow keys and
-///   id-scoped removal, which are safe under concurrent writers.
-/// * Per-purpose count is bounded ([maxFlowsPerPurpose]) so a device cannot
-///   accumulate secrets indefinitely; the oldest flow of that purpose is
-///   evicted. A verifier older than that many same-purpose requests may be
-///   missing when its link is finally tapped.
-/// * No TTL: a confirmation email may legitimately be opened days later.
-class SecurePkceVerifierStore implements PkceVerifierStore {
-  SecurePkceVerifierStore({PkceKeystore? keystore})
-    : _storage = keystore ?? const _FlutterPkceKeystore();
-
-  static const String keyPrefix = 'legal_supabase_pkce_v2';
-
-  /// Pre-scoped single-slot key from the previous implementation. Read once so
-  /// a device mid-flight across the upgrade can still finish its confirmation.
-  static const String legacyKey = 'legal_supabase_pkce_verifier_v1';
-
-  static const String legacyFlowId = 'legacy-v1';
-
-  /// Oldest-evicting bound, per purpose.
-  static const int maxFlowsPerPurpose = 5;
-
-  final PkceKeystore _storage;
-
-  static String _keyFor(PkceFlowPurpose purpose, String id) =>
-      '$keyPrefix:${purpose.name}:$id';
-
-  @override
-  Future<List<PendingPkceFlow>> readAll() async {
-    final all = await _storage.readAll();
-    final flows = <PendingPkceFlow>[];
-
-    for (final entry in all.entries) {
-      if (!entry.key.startsWith('$keyPrefix:')) continue;
-      final parts = entry.key.split(':');
-      if (parts.length != 3) continue;
-      final purpose = PkceFlowPurpose.values.firstWhere(
-        (value) => value.name == parts[1],
-        orElse: () => PkceFlowPurpose.signup,
-      );
-      final parsed = _decode(entry.value);
-      flows.add(
-        PendingPkceFlow(
-          id: parts[2],
-          purpose: purpose,
-          verifier: parsed.verifier,
-          createdAtMs: parsed.createdAtMs,
-        ),
-      );
-    }
-
-    // Adopt the pre-scoped slot as a signup flow so an upgrade does not strand
-    // a confirmation that was already requested.
-    final legacy = (all[legacyKey] ?? '').trim();
-    if (legacy.isNotEmpty) {
-      flows.add(
-        PendingPkceFlow(
-          id: legacyFlowId,
-          purpose: PkceFlowPurpose.signup,
-          verifier: legacy,
-        ),
-      );
-    }
-
-    flows.sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
-    return flows;
-  }
-
-  @override
-  Future<PendingPkceFlow> save(
-    PkceFlowPurpose purpose,
-    String verifier,
-  ) async {
-    final flow = PendingPkceFlow(
-      id: _randomId(),
-      purpose: purpose,
-      verifier: verifier,
-      createdAtMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    await _storage.write(
-      _keyFor(purpose, flow.id),
-      jsonEncode(<String, dynamic>{
-        'verifier': verifier,
-        'created_at': flow.createdAtMs,
-      }),
-    );
-    await _prune(purpose);
-    return flow;
-  }
-
-  @override
-  Future<void> remove(String id) async {
-    if (id == legacyFlowId || id.isEmpty) {
-      // Also clear the legacy slot when it is the flow being consumed.
-      await _storage.delete(legacyKey);
-      return;
-    }
-    for (final purpose in PkceFlowPurpose.values) {
-      await _storage.delete(_keyFor(purpose, id));
-    }
-  }
-
-  /// Evicts the oldest flows of [purpose] beyond [maxFlowsPerPurpose].
-  Future<void> _prune(PkceFlowPurpose purpose) async {
-    final sameFlow = (await readAll())
-        .where((flow) => flow.purpose == purpose && flow.id != legacyFlowId)
-        .toList(growable: false);
-    if (sameFlow.length <= maxFlowsPerPurpose) return;
-    for (final flow in sameFlow.skip(maxFlowsPerPurpose)) {
-      await _storage.delete(_keyFor(purpose, flow.id));
-    }
-  }
-
-  static _DecodedVerifier _decode(String? raw) {
-    final value = (raw ?? '').trim();
-    if (value.isEmpty) return const _DecodedVerifier('', 0);
-    try {
-      final decoded = jsonDecode(value);
-      if (decoded is Map) {
-        final verifier = (decoded['verifier'] ?? '').toString().trim();
-        final createdAt = int.tryParse('${decoded['created_at']}') ?? 0;
-        return _DecodedVerifier(verifier, createdAt);
-      }
-    } catch (_) {
-      // Not JSON: treat the whole value as the verifier (defensive).
-    }
-    return _DecodedVerifier(value, 0);
-  }
-
-  static final math.Random _idRandom = math.Random.secure();
-
-  static String _randomId() {
-    final bytes = Uint8List(9);
-    for (var index = 0; index < bytes.length; index++) {
-      bytes[index] = _idRandom.nextInt(256);
-    }
-    return base64Url.encode(bytes).replaceAll(RegExp(r'=+$'), '');
-  }
-}
-
-class _DecodedVerifier {
-  const _DecodedVerifier(this.verifier, this.createdAtMs);
-
-  final String verifier;
-  final int createdAtMs;
-}
-
-
 /// Auth operations used by the application/session controller.
 abstract interface class AuthGateway {
   /// Emits explicit sign-in/sign-out changes. Implementations do not emit an
@@ -377,7 +121,6 @@ class SupabaseAuthGateway implements AuthGateway {
     String? supabaseUrl,
     String? supabaseAnonKey,
     AuthSessionStore? sessionStore,
-    PkceVerifierStore? pkceStore,
     String? authRedirectUrl,
     bool? allowClientSignup,
   }) : _client = client ?? http.Client(),
@@ -390,11 +133,14 @@ class SupabaseAuthGateway implements AuthGateway {
          anonKey: supabaseAnonKey,
        ),
        _sessionStore = sessionStore ?? SecureAuthSessionStore(),
-       // The PKCE verifier lives in the platform keystore, never in
-       // SharedPreferences (world-readable on a rooted/unlocked device).
-       _pkceStore = pkceStore ?? SecurePkceVerifierStore(),
-       _authRedirectUrl =
-           (authRedirectUrl ?? SupabaseConfig.authRedirectUrl).trim();
+       _authRedirectUrl = authRedirectUrl != null &&
+               authRedirectUrl.trim().isNotEmpty
+           ? authRedirectUrl.trim()
+           : SupabaseConfig.resolveAuthRedirectUrl(
+               isWeb: kIsWeb,
+               isAndroid: !kIsWeb &&
+                   defaultTargetPlatform == TargetPlatform.android,
+             );
 
   static const Duration _requestTimeout = Duration(seconds: 20);
   static const Duration _refreshSkew = Duration(seconds: 60);
@@ -404,7 +150,6 @@ class SupabaseAuthGateway implements AuthGateway {
   final bool _ownsClient;
   final SupabaseClientConfig _config;
   final AuthSessionStore _sessionStore;
-  final PkceVerifierStore _pkceStore;
   final String _authRedirectUrl;
   final StreamController<AuthUser?> _authController =
       StreamController<AuthUser?>.broadcast();
@@ -422,52 +167,6 @@ class SupabaseAuthGateway implements AuthGateway {
   int _sessionGeneration = 0;
   bool _isPasswordRecovery = false;
   bool _disposed = false;
-
-  /// RFC 7636 §4.2 requires 43–128 chars from the unreserved set. 32 CSPRNG
-  /// bytes base64url-encoded without padding is exactly 43 chars.
-  static const int _pkceVerifierBytes = 32;
-
-  /// Bounded memory of authorization codes already exchanged, so a duplicated
-  /// deep-link delivery cannot trigger a second token exchange. Supabase
-  /// authorization codes are single-use; the second exchange would fail and
-  /// could otherwise tear down a healthy session.
-  final LinkedHashSet<String> _consumedPkceCodes = LinkedHashSet<String>();
-  static const int _maxTrackedCodes = 16;
-
-  /// Generates a cryptographically secure PKCE `code_verifier`.
-  ///
-  /// One [math.Random.secure] source — the platform CSPRNG — produces every
-  /// byte of the verifier; the generator is never re-seeded or re-created per
-  /// byte, and no non-cryptographic fallback exists. The 32 bytes are
-  /// base64url-encoded without padding, giving exactly 43 characters within
-  /// RFC 7636's 43–128 window.
-  static String _generatePkceVerifier() {
-    final random = math.Random.secure();
-    final bytes = Uint8List(_pkceVerifierBytes);
-    for (var index = 0; index < bytes.length; index++) {
-      bytes[index] = random.nextInt(256);
-    }
-    return _base64UrlNoPadding(bytes);
-  }
-
-  /// Derives the S256 `code_challenge` from the exact verifier:
-  /// `BASE64URL(SHA256(ASCII(code_verifier)))`, no padding.
-  static String _generatePkceChallenge(String codeVerifier) {
-    final digestBytes = sha256.convert(utf8.encode(codeVerifier)).bytes;
-    return _base64UrlNoPadding(digestBytes);
-  }
-
-  static String _base64UrlNoPadding(List<int> bytes) =>
-      base64Url.encode(bytes).replaceAll(RegExp(r'=+$'), '');
-
-  /// Exposed for the PKCE contract tests only; production code derives the
-  /// challenge inside [createAccount] from the verifier it just persisted.
-  @visibleForTesting
-  static String debugDerivePkceChallenge(String verifier) =>
-      _generatePkceChallenge(verifier);
-
-  @visibleForTesting
-  static String debugGeneratePkceVerifier() => _generatePkceVerifier();
 
   /// The validated configuration used for every Auth request.
   SupabaseClientConfig get config => _config;
@@ -490,31 +189,7 @@ class SupabaseAuthGateway implements AuthGateway {
   bool get isPasswordRecovery => _isPasswordRecovery;
 
   /// Current bearer token, refreshed before expiry or on an explicit 401 retry.
-  ///
-  /// [staleToken] is the token a request already sent when the server rejected
-  /// it with `401`. It is what makes the retry path concurrency-safe:
-  ///
-  /// * if the session already holds a *different* token, another in-flight
-  ///   request refreshed it first and that token is returned as-is;
-  /// * otherwise the refresh is performed through [_refreshSession], which
-  ///   shares one in-flight request per (refresh token, session generation),
-  ///   so simultaneous 401s rotate the refresh token exactly once.
-  ///
-  /// Without this, two parallel requests could each rotate a rotating refresh
-  /// token; Supabase accepts a replayed token only for its short reuse window,
-  /// after which the losing request signs the whole session out.
-  Future<String?> getAccessToken({
-    bool forceRefresh = false,
-    String? staleToken,
-  }) async {
-    final current = _accessToken;
-    final alreadyRefreshed =
-        staleToken != null &&
-        staleToken.isNotEmpty &&
-        current != null &&
-        current != staleToken;
-    if (forceRefresh && alreadyRefreshed) return current;
-
+  Future<String?> getAccessToken({bool forceRefresh = false}) async {
     final expiresAt = _accessTokenExpiresAt;
     final stillFresh =
         _accessToken != null &&
@@ -568,30 +243,36 @@ class SupabaseAuthGateway implements AuthGateway {
     }
   }
 
+  /// GoTrue OTP verification types accepted by `POST /auth/v1/verify` when a
+  /// custom email template redirects with `{{ .TokenHash }}&type={{ .Type }}`.
+  /// Only an explicit `recovery` type unlocks the password-reset flow.
+  static const Set<String> _supportedOtpCallbackTypes = <String>{
+    'signup',
+    'recovery',
+    'email_change',
+    'magiclink',
+    'email',
+  };
+
   Future<AuthUser?> _restoreCallbackSession(Uri callbackUri) async {
+    if (!_matchesConfiguredRedirect(callbackUri)) return null;
+
     final callback = <String, String>{...callbackUri.queryParameters};
+    var type = (callback['type'] ?? '').trim().toLowerCase();
     if (callbackUri.fragment.isNotEmpty) {
-      Map<String, String> fragment;
       try {
-        fragment = Uri.splitQueryString(callbackUri.fragment);
+        callback.addAll(Uri.splitQueryString(callbackUri.fragment));
       } catch (_) {
-        throw _invalidRecoveryLink();
-      }
-      for (final entry in fragment.entries) {
-        // Query parameters win: the verifier link puts the real outcome in
-        // the query string, and a stale fragment must not overwrite it.
-        callback.putIfAbsent(entry.key, () => entry.value);
+        throw _invalidCallbackLink(isRecovery: type == 'recovery');
       }
     }
-
-    final type = (callback['type'] ?? '').toLowerCase();
+    type = (callback['type'] ?? '').trim().toLowerCase();
+    final isRecovery = type == 'recovery';
 
     // Lawyer invitations are accepted on the web dashboard only. If an invite
     // link is ever delivered to the app, ignore it here so the browser can
     // handle activation; the app never establishes an invitation session.
     if (type == 'invite') return null;
-
-    if (!_matchesConfiguredRedirect(callbackUri)) return null;
 
     // Do not let a cached callback mode authorize a malformed or superseding
     // callback while this callback is being validated.
@@ -600,24 +281,71 @@ class SupabaseAuthGateway implements AuthGateway {
     // Supabase returns error details in callback parameters for expired,
     // reused, or otherwise invalid links. Never surface the raw URL or tokens.
     if ((callback['error_code'] ?? callback['error'] ?? '').isNotEmpty) {
-      throw _invalidRecoveryLink();
+      throw _invalidCallbackLink(isRecovery: isRecovery);
+    }
+
+    final authCode = (callback['code'] ?? '').trim();
+    if (authCode.isNotEmpty) {
+      // GoTrue issues `?code=` only for a request that supplied a
+      // `code_challenge`, and `/token?grant_type=pkce` requires the matching
+      // `code_verifier`. This REST gateway never sends a `code_challenge` and
+      // has no persisted verifier (full PKCE requires direct crypto dependency
+      // approval). Fail closed locally instead of sending a verifier-less
+      // request GoTrue must reject, and never infer recovery from `code`.
+      throw _invalidCallbackLink(
+        isRecovery: isRecovery,
+        pkceWithoutVerifier: true,
+      );
+    }
+
+    final tokenHash = (callback['token_hash'] ?? '').trim();
+    if (tokenHash.isNotEmpty) {
+      // Never default a missing `type` to `recovery`: a sign-up token_hash
+      // would fail verification and misroute the user into Reset Password.
+      if (!_supportedOtpCallbackTypes.contains(type)) {
+        throw AuthException(
+          'This email link is missing a valid action type. Request a new email or contact support.',
+          code: 'invalid-auth-callback',
+        );
+      }
+      final sessionGeneration = ++_sessionGeneration;
+      final response = await _send(
+        'POST',
+        _authUri('verify'),
+        body: <String, dynamic>{'token_hash': tokenHash, 'type': type},
+      );
+      if (sessionGeneration != _sessionGeneration) {
+        throw _supersededSessionOperation();
+      }
+      final decoded = _decodeJson(response.body);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        if (response.statusCode == 400 ||
+            response.statusCode == 401 ||
+            response.statusCode == 403) {
+          throw _invalidCallbackLink(isRecovery: isRecovery);
+        }
+        throw _mapSupabaseError(decoded, response.statusCode);
+      }
+      final exchangedAccess = (decoded['access_token'] ?? '').toString().trim();
+      final exchangedRefresh = (decoded['refresh_token'] ?? '').toString().trim();
+      if (exchangedAccess.isEmpty || exchangedRefresh.isEmpty) {
+        throw _invalidCallbackLink(isRecovery: isRecovery);
+      }
+      _isPasswordRecovery = isRecovery;
+      return _installTokenResponse(
+        decoded,
+        fallbackEmail: '',
+        emit: true,
+        persistenceRequired: true,
+        accountCreated: false,
+        expectedGeneration: sessionGeneration,
+      );
     }
 
     final accessToken = (callback['access_token'] ?? '').trim();
     final refreshToken = (callback['refresh_token'] ?? '').trim();
-
-    // PKCE flow: an email-confirmation / magic-link callback carries a `code`
-    // and no tokens. Exchange it before anything else looks at the tokens.
-    final code = (callback['code'] ?? '').trim();
-    if (code.isNotEmpty && (accessToken.isEmpty || refreshToken.isEmpty)) {
-      return _handlePkceCode(code, callbackUri, isRecovery: type == 'recovery');
-    }
-
     if (accessToken.isEmpty || refreshToken.isEmpty) {
-      // Only a recovery link is expected to carry implicit tokens. An email
-      // confirmation that lost its `code` is a broken link, and telling the
-      // user to "request a new password-reset link" would be misleading.
-      throw type == 'recovery' ? _invalidRecoveryLink() : _invalidPkceLink();
+      throw _invalidCallbackLink(isRecovery: isRecovery);
     }
     final expiresIn = int.tryParse(callback['expires_in'] ?? '');
     final expiresAt = int.tryParse(callback['expires_at'] ?? '');
@@ -625,7 +353,7 @@ class SupabaseAuthGateway implements AuthGateway {
         (expiresAt != null &&
             expiresAt <= DateTime.now().millisecondsSinceEpoch ~/ 1000) ||
         _jwtIsExpired(accessToken)) {
-      throw _invalidRecoveryLink();
+      throw _invalidCallbackLink(isRecovery: isRecovery);
     }
 
     final sessionGeneration = ++_sessionGeneration;
@@ -642,13 +370,13 @@ class SupabaseAuthGateway implements AuthGateway {
       if (response.statusCode == 400 ||
           response.statusCode == 401 ||
           response.statusCode == 403) {
-        throw _invalidRecoveryLink();
+        throw _invalidCallbackLink(isRecovery: isRecovery);
       }
       throw _mapSupabaseError(decoded, response.statusCode);
     }
 
     final user = _extractUser(decoded);
-    _isPasswordRecovery = type == 'recovery';
+    _isPasswordRecovery = isRecovery;
     return _installSession(
       accessToken: accessToken,
       refreshToken: refreshToken,
@@ -661,166 +389,6 @@ class SupabaseAuthGateway implements AuthGateway {
     );
   }
 
-  /// Exchanges an email-confirmation / magic-link `code` for a session.
-  ///
-  /// Supabase's PKCE grant is `POST /auth/v1/token?grant_type=pkce` with the
-  /// JSON body `{"auth_code": <code>, "code_verifier": <verifier>}`. Both are
-  /// required; GoTrue answers 400
-  /// `both auth code and code verifier should be non-empty` when either is
-  /// missing. The verifier must be the *same* value that produced the
-  /// `code_challenge` sent with `POST /auth/v1/signup`.
-  Future<AuthUser?> _handlePkceCode(
-    String code,
-    Uri callbackUri, {
-    bool isRecovery = false,
-  }) async {
-    _ensureConfigured();
-
-    // A repeated delivery of the same link (warm-start + cold-start, or a
-    // double tap in the browser) must not attempt a second exchange: the
-    // authorization code is single-use, and the second attempt would either
-    // fail loudly or needlessly destroy a session that already succeeded.
-    if (_consumedPkceCodes.contains(code)) {
-      return _currentUser;
-    }
-
-    final sessionGeneration = ++_sessionGeneration;
-
-    // Pick the verifier that belongs to THIS flow. A callback's `type` tells
-    // us which; without one we accept either purpose, newest first, because
-    // Supabase does not always label confirmation callbacks.
-    final PendingPkceFlow flow;
-    try {
-      final pending = await _pkceStore.readAll();
-      final expected =
-          isRecovery ? PkceFlowPurpose.recovery : PkceFlowPurpose.signup;
-      final matching = pending
-          .where((candidate) => candidate.isUsable)
-          .toList(growable: false);
-      // Prefer the flow purpose implied by the callback, then any usable flow
-      // (oldest links may predate a purpose change on the server side).
-      flow = matching.firstWhere(
-        (candidate) => candidate.purpose == expected,
-        orElse:
-            () => matching.isEmpty
-                ? const PendingPkceFlow(
-                  id: '',
-                  purpose: PkceFlowPurpose.signup,
-                  verifier: '',
-                )
-                : matching.first,
-      );
-    } catch (_) {
-      // Storage could be unavailable (device locked, keystore reset). The
-      // exchange cannot proceed, but the session state is untouched.
-      throw _invalidPkceLink();
-    }
-    if (sessionGeneration != _sessionGeneration) {
-      throw _supersededSessionOperation();
-    }
-    if (!flow.isUsable) {
-      // No verifier: the user registered on another device, cleared app data,
-      // or the link is forged/expired. Never exchange without it.
-      throw _invalidPkceLink();
-    }
-    final storedVerifier = flow.verifier;
-
-    final response = await _send(
-      'POST',
-      _authUri('token', const <String, String>{'grant_type': 'pkce'}),
-      body: <String, dynamic>{
-        'auth_code': code,
-        'code_verifier': storedVerifier,
-      },
-    );
-    if (sessionGeneration != _sessionGeneration) {
-      throw _supersededSessionOperation();
-    }
-    final decoded = _decodeJson(response.body);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      if (response.statusCode == 400 ||
-          response.statusCode == 401 ||
-          response.statusCode == 403) {
-        // Expired (default 5 minute window), reused, or verifier mismatch.
-        // The verifier is deliberately kept: a transient server rejection must
-        // not destroy a flow the user may still complete.
-        throw _invalidPkceLink();
-      }
-      throw _mapSupabaseError(decoded, response.statusCode);
-    }
-    final accessToken = (decoded['access_token'] ?? '').toString().trim();
-    final refreshToken = (decoded['refresh_token'] ?? '').toString().trim();
-    if (accessToken.isEmpty || refreshToken.isEmpty) {
-      throw _invalidPkceLink();
-    }
-    final expiresIn = int.tryParse((decoded['expires_in'] ?? '').toString());
-    final user = _extractUser(decoded);
-    // A PKCE recovery callback must land on the reset-password screen; an
-    // email-confirmation / magic-link callback must not.
-    _isPasswordRecovery = isRecovery;
-
-    // Install first, then forget the verifier: clearing it before the session
-    // is durable would make a transient install failure unrecoverable. If the
-    // install fails the verifier is kept, so the user can retry.
-    final AuthUser installed;
-    try {
-      installed = await _installSession(
-      accessToken: accessToken,
-      refreshToken: refreshToken,
-      user: user,
-      expiresIn: expiresIn,
-      emit: true,
-      persistenceRequired: true,
-        accountCreated: false,
-        expectedGeneration: sessionGeneration,
-      );
-    } on AuthException {
-      // Session could not be persisted (e.g. keystore failure). Keep the
-      // verifier: it is the only way to complete this flow later.
-      rethrow;
-    }
-
-    _rememberConsumedCode(code);
-    try {
-      // Only this flow's row: a concurrent pending flow keeps its verifier.
-      await _pkceStore.remove(flow.id);
-    } catch (_) {
-      // A leftover verifier is harmless once its authorization code has been
-      // consumed, and it is bounded by the store's eviction policy.
-    }
-    return installed;
-  }
-
-  /// Abandons exactly the flow this operation created, and nothing else.
-  ///
-  /// This replaces the previous "restore the old verifier" rollback, which was
-  /// unsafe: writing a remembered value back could overwrite a *newer* flow
-  /// created by another operation while this one was in flight. Because each
-  /// flow owns its own storage row, discarding by id is inherently
-  /// ownership-conditional — no read-compare-write window exists, and it is
-  /// safe across processes.
-  ///
-  /// Best effort: the caller is already reporting the original failure, and a
-  /// rollback error must not replace it.
-  Future<void> _discardFlow(PendingPkceFlow flow) async {
-    try {
-      await _pkceStore.remove(flow.id);
-    } catch (_) {}
-  }
-
-  void _rememberConsumedCode(String code) {
-    if (code.isEmpty) return;
-    _consumedPkceCodes.add(code);
-    while (_consumedPkceCodes.length > _maxTrackedCodes) {
-      _consumedPkceCodes.remove(_consumedPkceCodes.first);
-    }
-  }
-
-  AuthException _invalidPkceLink() => AuthException(
-    'This email-confirmation link is invalid or has expired. Request a new link.',
-    code: 'invalid-pkce-link',
-  );
-
   bool _matchesConfiguredRedirect(Uri callbackUri) {
     final expected = Uri.tryParse(_authRedirectUrl);
     return expected != null &&
@@ -831,18 +399,23 @@ class SupabaseAuthGateway implements AuthGateway {
         callbackUri.path == expected.path;
   }
 
-  int? _jwtExpirySeconds(String token) {
+  Map<String, dynamic>? _jwtClaims(String token) {
     final parts = token.split('.');
     if (parts.length != 3) return null;
     try {
       final payload = utf8.decode(
         base64Url.decode(base64Url.normalize(parts[1])),
       );
-      final exp = (jsonDecode(payload) as Map<String, dynamic>)['exp'];
-      return exp is int ? exp : int.tryParse('$exp');
+      final decoded = jsonDecode(payload);
+      return decoded is Map<String, dynamic> ? decoded : null;
     } catch (_) {
       return null;
     }
+  }
+
+  int? _jwtExpirySeconds(String token) {
+    final exp = _jwtClaims(token)?['exp'];
+    return exp is int ? exp : int.tryParse('$exp');
   }
 
   bool _jwtIsExpired(String token) {
@@ -851,10 +424,33 @@ class SupabaseAuthGateway implements AuthGateway {
         expiry <= DateTime.now().millisecondsSinceEpoch ~/ 1000;
   }
 
-  AuthException _invalidRecoveryLink() => AuthException(
-    'This password-reset link is invalid or has expired. Request a new link.',
-    code: 'invalid-recovery-link',
-  );
+  /// Classifies callback failures by the explicit link purpose: only an
+  /// explicit recovery link produces `invalid-recovery-link` (which opens the
+  /// Reset Password route). Sign-up/other callback failures stay out of it.
+  AuthException _invalidCallbackLink({
+    required bool isRecovery,
+    bool pkceWithoutVerifier = false,
+  }) {
+    if (isRecovery) {
+      return AuthException(
+        pkceWithoutVerifier
+            ? 'This password-reset link must be opened on the device that '
+                  'requested it. Request a new link from this device.'
+            : 'This password-reset link is invalid or has expired. Request a new link.',
+        code: 'invalid-recovery-link',
+      );
+    }
+    return AuthException(
+      pkceWithoutVerifier
+          ? 'This confirmation link must be opened on the device that '
+                'requested it, or sign in with your email and password.'
+          : 'This confirmation link is invalid or has expired. Request a new '
+                'confirmation or sign in.',
+      code: pkceWithoutVerifier
+          ? 'pkce-verifier-missing'
+          : 'invalid-auth-callback',
+    );
+  }
 
   @override
   Future<AuthUser> signIn({
@@ -907,33 +503,6 @@ class SupabaseAuthGateway implements AuthGateway {
       );
     }
     final sessionGeneration = ++_sessionGeneration;
-
-    // PKCE: generate the verifier, derive the S256 challenge from that exact
-    // verifier, and persist the verifier BEFORE the signup request. If the
-    // verifier cannot be persisted, signup must not happen — otherwise the
-    // confirmation link arrives with no way to complete the exchange and the
-    // account is stranded unconfirmed.
-    final codeVerifier = _generatePkceVerifier();
-    final codeChallenge = _generatePkceChallenge(codeVerifier);
-    final PendingPkceFlow flow;
-    try {
-      // A brand-new row, owned by this call. No other flow's verifier is
-      // read, replaced, or removed here — starting a signup cannot break a
-      // pending password reset (or an earlier confirmation).
-      flow = await _pkceStore.save(PkceFlowPurpose.signup, codeVerifier);
-      final stored = await _pkceStore.readAll();
-      final mine = stored.where((candidate) => candidate.id == flow.id);
-      if (mine.isEmpty || mine.first.verifier != codeVerifier) {
-        await _discardFlow(flow);
-        throw const FormatException('PKCE verifier did not persist.');
-      }
-    } catch (_) {
-      throw AuthException(
-        'Secure storage is unavailable, so email confirmation cannot be completed on this device. Please retry, or free up storage and try again.',
-        code: 'pkce-storage-failed',
-      );
-    }
-
     final response = await _send(
       'POST',
       _authUri(
@@ -944,28 +513,18 @@ class SupabaseAuthGateway implements AuthGateway {
         'email': email.trim(),
         'password': password,
         // This is untrusted profile display data only. The client sends no role;
-        // the trusted database Auth lifecycle creates the fixed `client` role.
+        // the trusted database Auth lifecycle creates the fixed `user` role.
         'data': <String, dynamic>{
           if (displayName?.trim().isNotEmpty == true)
             'name': displayName!.trim(),
         },
-        // PKCE parameters:
-        'code_challenge': codeChallenge,
-        'code_challenge_method': 's256',
       },
     );
-
     if (sessionGeneration != _sessionGeneration) {
-      // Another auth operation superseded this one; this flow cannot complete.
-      await _discardFlow(flow);
       throw _supersededSessionOperation();
     }
     final decoded = _decodeJson(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      // The account was not created, so this flow will never receive a
-      // callback: discard exactly this row. Untouched flows (another signup,
-      // a pending recovery) keep their verifiers.
-      await _discardFlow(flow);
       throw _mapSupabaseError(decoded, response.statusCode);
     }
 
@@ -974,7 +533,6 @@ class SupabaseAuthGateway implements AuthGateway {
     if (accessToken.isEmpty || refreshToken.isEmpty) {
       // Supabase is configured to require email confirmation. A user object may
       // be returned, but without a session the app must not enter protected UI.
-      // This IS a live pending confirmation, so the new verifier stays.
       await _clearSession(notify: true);
       throw AuthException(
         'Your account was created. Check your email to confirm it, then sign in.',
@@ -1007,39 +565,16 @@ class SupabaseAuthGateway implements AuthGateway {
         code: 'auth-redirect-not-configured',
       );
     }
-    // The recovery link is delivered as a PKCE callback (`?code=…`). Without a
-    // stored verifier the app could not exchange it, so the same
-    // persist-before-send rule as signup applies.
-    final codeVerifier = _generatePkceVerifier();
-    final codeChallenge = _generatePkceChallenge(codeVerifier);
-    final PendingPkceFlow flow;
-    try {
-      // Recovery gets its own row, so requesting a reset never destroys a
-      // pending signup confirmation (and vice versa).
-      flow = await _pkceStore.save(PkceFlowPurpose.recovery, codeVerifier);
-    } catch (_) {
-      throw AuthException(
-        'Secure storage is unavailable, so the password-reset link cannot be completed on this device. Please retry.',
-        code: 'pkce-storage-failed',
-      );
-    }
-
     final response = await _send(
       'POST',
       _authUri(
         'recover',
         redirect.isEmpty ? null : <String, String>{'redirect_to': redirect},
       ),
-      body: <String, dynamic>{
-        'email': email.trim(),
-        'code_challenge': codeChallenge,
-        'code_challenge_method': 's256',
-      },
+      body: <String, dynamic>{'email': email.trim()},
     );
     final decoded = _decodeJson(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      // No recovery email was sent, so this flow will never be completed.
-      await _discardFlow(flow);
       throw _mapSupabaseError(decoded, response.statusCode);
     }
   }
@@ -1425,15 +960,9 @@ class SupabaseAuthGateway implements AuthGateway {
         code: 'too-many-requests',
       );
     }
-    if (combined.contains('email_not_confirmed') ||
-        combined.contains('email not confirmed')) {
-      return AuthException(
-        'Confirm your email before signing in.',
-        code: 'email-not-confirmed',
-      );
+    if (message.isNotEmpty) {
+      return AuthException(message, code: code.isEmpty ? null : code);
     }
-    // Unknown backend messages may contain implementation details. Do not
-    // expose them in UI errors, even if Supabase included a message field.
     return AuthException(
       'Authentication failed. Please try again.',
       code: code.isEmpty ? null : code,
@@ -1485,27 +1014,30 @@ class AuthService {
   Future<AuthUser?> restoreSession({Uri? callbackUri}) => gateway
       .restoreSession(callbackUri: callbackUri ?? (kIsWeb ? Uri.base : null));
 
-  /// Returns the cached profile for [uid] as an [AppProfile], or null if absent.
-  AppProfile? getCachedProfile(String uid) {
-    final map = _userCache?.get(uid);
-    if (map == null) return null;
-    return AppProfile.fromJson(map);
-  }
-
-  /// Saves essential profile fields to the local cache.
+  /// Returns a display-only [CachedProfilePreview] for [uid], or null if absent.
   ///
-  /// Only non-sensitive display and role fields are persisted; avatar, phone,
-  /// address, and tokens are intentionally omitted.
+  /// This is NEVER an authorized [AppProfile]: it has no role and must never
+  /// establish `signedIn` or unlock protected screens.
+  CachedProfilePreview? getCachedProfilePreview(String uid) =>
+      _userCache?.preview(uid);
+
+  /// Backwards-compatible name for [getCachedProfilePreview]. Returns a
+  /// display-only preview (not an [AppProfile]), or null after sign-out/clear.
+  CachedProfilePreview? getCachedProfile(String uid) =>
+      getCachedProfilePreview(uid);
+
+  /// Saves display-only profile labels to the local cache.
+  ///
+  /// Only `uid`, `name`, and `email` (plus the cache timestamp) are persisted.
+  /// Role, onboarding status, avatar, phone, address, and tokens are excluded.
   void _cacheProfile(AppProfile profile) {
     if (_userCache != null && profile.uid.trim().isNotEmpty) {
       final map = <String, dynamic>{
         'uid': profile.uid,
         'name': profile.name,
         'email': profile.email,
-        'role': profile.role,
-        'onboardingStatus': profile.onboardingStatus,
       };
-      _userCache.set(profile.uid, map);
+      unawaited(_userCache.set(profile.uid, map));
     }
   }
 
@@ -1523,9 +1055,7 @@ class AuthService {
     required String password,
   }) async {
     await gateway.signIn(email: email, password: password);
-    final profile = await loadProfile();
-    _cacheProfile(profile);
-    return profile;
+    return loadProfile();
   }
 
   /// Creates a public client account only. The role is never supplied by the
@@ -1550,18 +1080,14 @@ class AuthService {
       );
     }
     try {
-      final profile = await loadProfile();
-      // Registration must not silently accept an old, privileged, or wrongly
-      // provisioned role. Existing legacy clients can still sign in normally.
-      if (profile.role != 'user') {
-        await _clearRejectedSession();
-        throw AuthException('The registration profile could not be verified.');
-      }
-      _cacheProfile(profile);
-      return profile;
-    } catch (_) {
+      return await loadProfile();
+    } catch (error) {
+      final detail =
+          error is AuthException || error is ApiException
+              ? ' ${error.toString()}'
+              : '';
       throw AuthException(
-        'Your account was created, but its client profile is not ready. '
+        'Your account was created, but its client profile is not ready.$detail '
         'Retry sign-in later or contact support; do not register again.',
         code: 'profile-provisioning-failed',
         accountCreated: true,
@@ -1610,6 +1136,9 @@ class AuthService {
         code: 'profile-invalid',
       );
     }
+    // Cache display labels ONLY after Supabase returned the profile and every
+    // server-owned role/identity check above passed.
+    _cacheProfile(profile);
     return profile;
   }
 
@@ -1637,12 +1166,17 @@ class AuthService {
       gateway.setPasswordFromRecovery(newPassword);
 
   Future<void> signOut() async {
-    await gateway.signOut();
+    // Capture the UID before gateway.signOut() nulls currentUser; otherwise the
+    // per-user profile cache entry was never evicted.
+    final priorUid = gateway.currentUser?.uid;
     api.clearApplicationUid();
-    // Clear cached user profile for the current user.
-    final user = gateway.currentUser;
-    if (user != null) {
-      _userCache?.clear(user.uid);
+    try {
+      await gateway.signOut();
+    } finally {
+      if (priorUid != null && priorUid.isNotEmpty) {
+        await _userCache?.clear(priorUid);
+      }
+      api.clearApplicationUid();
     }
   }
 

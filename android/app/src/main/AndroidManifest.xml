@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="Legal"
+        android:label="Samaha Legal"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <meta-data
@@ -24,13 +24,24 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
-            <intent-filter>
+            <!-- Verified HTTPS App Link for web-dashboard lawyer invitations. -->
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="${authCallbackScheme}"
-                    android:host="${authCallbackHost}" />
+                    android:host="${authCallbackHost}"
+                    android:path="${authCallbackPath}" />
+            </intent-filter>
+            <!-- Native Android callback for email confirmation and password recovery. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="legalserviceapp"
+                    android:host="auth-callback" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

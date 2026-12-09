@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -773,6 +774,39 @@ void main() {
   });
 
   group('WalletScreen and TopUpScreen', () {
+    testWidgets(
+      'hides New Transaction on iOS, shows it on Android, and blocks TopUpScreen on iOS',
+      (tester) async {
+        Future<http.Response> handler(http.Request req, int _) async {
+          if (req.url.path.endsWith('/wallets') && req.method == 'GET') {
+            return jsonOk({
+              'items': [
+                {'id': 'wallet-1', 'user_id': 'uid-1', 'balance': 340.5},
+              ],
+              'total': 1,
+            });
+          }
+          return jsonOk(<String, dynamic>{});
+        }
+
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        await _pumpSignedIn(tester, const WalletScreen(), handler: handler);
+        expect(find.text('New Transaction'), findsNothing);
+
+        await _pumpSignedIn(tester, const TopUpScreen(), handler: handler);
+        expect(find.text('Submit Transaction'), findsNothing);
+        expect(
+          find.textContaining('Wallet changes are recorded by Samaha Office'),
+          findsOneWidget,
+        );
+
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        await _pumpSignedIn(tester, const WalletScreen(), handler: handler);
+        expect(find.text('New Transaction'), findsOneWidget);
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
+
     testWidgets('WalletScreen renders live balance and transactions', (
       tester,
     ) async {

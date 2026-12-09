@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:legalserviceapp/models/samaha_catalog.dart';
+import 'package:legalserviceapp/services/samaha_repository.dart';
 import 'package:legalserviceapp/state/samaha_controller.dart';
 import 'support/samaha_fixtures.dart';
 
@@ -257,17 +258,41 @@ void main() {
       'unknown/restricted rights or missing permission/association hide media',
       () {
         for (final field in [
-          'rights_status',
+          'source_rights_status',
+          'publication_basis',
           'permission_evidence',
           'association_evidence',
           'original_sha256',
         ]) {
           final data = samahaFixture();
           final media = samahaMediaFixture(data);
-          media[field] = field == 'rights_status' ? 'unknown' : '';
+          if (field == 'source_rights_status') {
+            // Fixture carries both canonical and legacy fields; downgrade both
+            // consistently here (conflict rejection is asserted below).
+            media['source_rights_status'] = 'unknown';
+            media['rights_status'] = 'unknown';
+          } else {
+            media[field] = field == 'publication_basis' ? 'unverified' : '';
+          }
           data['media'] = [media];
-          expect(SamahaCatalog.fromJson(data).media, isEmpty);
+          expect(SamahaCatalog.fromJson(data).media, isEmpty, reason: field);
         }
+
+        final canonicalOnly =
+            samahaMediaFixture(samahaFixture())
+              ..remove('rights_status')
+              ..['source_rights_status'] = 'unknown';
+        final canonicalData = samahaFixture()..['media'] = [canonicalOnly];
+        expect(SamahaCatalog.fromJson(canonicalData).media, isEmpty);
+
+        final conflicting = samahaMediaFixture(samahaFixture())
+          ..['source_rights_status'] = 'unknown';
+        final conflictData = samahaFixture()..['media'] = [conflicting];
+        expect(
+          () => SamahaCatalog.fromJson(conflictData),
+          throwsFormatException,
+          reason: 'Conflicting rights fields fail closed rather than display',
+        );
       },
     );
     test(
@@ -478,21 +503,178 @@ void main() {
       expect(specialties.single.isFallback('ar'), isTrue);
       expect(() => specialties.clear(), throwsUnsupportedError);
     });
-    test('even permitted media must use a safe bundled path, never a URL', () {
-      for (final path in [
-        'https://example.test/x.png',
-        'file:///x.png',
-        '../x.png',
-        'assets/images/samaha/../x.png',
-        'assets/images/samaha/a.svg',
-        'assets/images/samaha/a.png?token=x',
-      ]) {
+    test(
+      'even permitted media requires a hash-pinned Storage object key, never a URL or bundled path',
+      () {
         final data = samahaFixture();
-        final media = samahaMediaFixture(data)..['asset_path'] = path;
-        data['media'] = [media];
-        expect(SamahaCatalog.fromJson(data).media, isEmpty, reason: path);
-      }
-    });
+        final valid = samahaMediaFixture(data);
+        final validPath = valid['storage_path'] as String;
+        for (final path in [
+          'https://example.test/x.png',
+          'file:///x.png',
+          '../x.png',
+          'assets/images/samaha/a.png',
+          'published/$samahaReviewedDatasetId/../x.png',
+          'published/$samahaReviewedDatasetId/test_media_aaaaaaaaaaaaaaaa.svg',
+          '$validPath?token=x',
+          // Wrong sha16 prefix and wrong media ID must both fail closed.
+          'published/$samahaReviewedDatasetId/test_media_bbbbbbbbbbbbbbbb.png',
+          'published/$samahaReviewedDatasetId/other_media_aaaaaaaaaaaaaaaa.png',
+          // Wrong dataset prefix fails against the release identity.
+          validPath.replaceFirst(
+            'published/$samahaReviewedDatasetId/',
+            'published/other-dataset/',
+          ),
+        ]) {
+          final mutated = samahaFixture();
+          final media = samahaMediaFixture(mutated)..['storage_path'] = path;
+          mutated['media'] = [media];
+          expect(SamahaCatalog.fromJson(mutated).media, isEmpty, reason: path);
+        }
+        final wrongBucket = samahaFixture();
+        final bucketMedia = samahaMediaFixture(wrongBucket)
+          ..['storage_bucket'] = 'legal-documents';
+        wrongBucket['media'] = [bucketMedia];
+        expect(SamahaCatalog.fromJson(wrongBucket).media, isEmpty);
+
+        final conflicting =
+            samahaMediaFixture(samahaFixture())
+              ..['source_rights_status'] = 'restricted'
+              ..['rights_status'] = 'permitted';
+        expect(() => SamahaMedia.fromJson(conflicting), throwsFormatException);
+      },
+    );
+  });
+
+  group('Release identity retention', () {
+    test(
+      'retains embedded release identity and immutable counts without changing graph rows',
+      () {
+        final catalog = SamahaCatalog.fromJson(samahaFixture());
+        final release = catalog.release;
+        expect(release, isNotNull);
+        expect(release!.datasetId, samahaReviewedDatasetId);
+        expect(release.releaseVersion, 1);
+        expect(release.contentSha256, samahaReviewedContentSha256);
+        expect(release.isActive, isTrue);
+        expect(release.publishedAt.toUtc().isUtc, isTrue);
+        expect(release.counts['companies'], 6);
+        expect(release.counts['divisions'], 5);
+        expect(release.counts['entries'], 66);
+        expect(release.counts['links'], 10);
+        expect(release.counts['media'], 26);
+        expect(() => release.counts.clear(), throwsUnsupportedError);
+        expect(catalog.companies.length, 6);
+        expect(catalog.entries.length, 66);
+        expect(catalog.links.length, 10);
+        expect(catalog.media.length, 26);
+      },
+    );
+
+    test(
+      'retains explicit release on bare graph and rejects conflicting embedded identity',
+      () {
+        final manifest = samahaRpcManifest(samahaRpcSnapshot());
+        final release = SamahaReleaseInfo.fromJson(manifest);
+        final bare =
+            samahaFixture()
+              ..remove('content_sha256')
+              ..remove('snapshot_sha256');
+        final withExplicit = SamahaCatalog.fromJson(bare, release: release);
+        expect(withExplicit.release, same(release));
+        expect(withExplicit.entries.length, 66);
+        expect(withExplicit.media.length, 26);
+
+        final crossReleaseBare =
+            samahaFixture()
+              ..remove('content_sha256')
+              ..remove('snapshot_sha256')
+              ..['media'] = <Map<String, dynamic>>[
+                samahaMediaFixture(samahaFixture())
+                  ..['storage_path'] =
+                      'published/other-dataset/test_media_aaaaaaaaaaaaaaaa.png',
+              ];
+        expect(
+          SamahaCatalog.fromJson(crossReleaseBare, release: release).media,
+          isEmpty,
+          reason: 'Explicit release identity also binds Storage dataset prefix',
+        );
+
+        final aligned = SamahaCatalog.fromJson(
+          samahaFixture(),
+          release: release,
+        );
+        expect(aligned.release, same(release));
+
+        final wrongSha = SamahaReleaseInfo.fromJson(
+          samahaRpcManifest(
+            samahaRpcSnapshot(
+              contentSha256: List<String>.filled(64, 'b').join(),
+            ),
+          ),
+        );
+        final wrongVersion = SamahaReleaseInfo.fromJson(
+          samahaRpcManifest(samahaRpcSnapshot(releaseVersion: 2)),
+        );
+        for (final conflicting in [wrongSha, wrongVersion]) {
+          expect(
+            () => SamahaCatalog.fromJson(samahaFixture(), release: conflicting),
+            throwsFormatException,
+          );
+        }
+      },
+    );
+
+    test(
+      'rejects invalid or incomplete release envelopes while bare graphs stay release-less',
+      () {
+        final bare = SamahaCatalog.fromJson(const <String, dynamic>{
+          'companies': <dynamic>[],
+          'entries': <dynamic>[],
+          'links': <dynamic>[],
+          'media': <dynamic>[],
+        });
+        expect(bare.release, isNull);
+        expect(bare.isEmpty, isTrue);
+
+        final mutations = <String, void Function(Map<String, dynamic>)>{
+          'unsupported schema': (d) => d['schema_version'] = 2,
+          'invalid dataset id': (d) => d['dataset_id'] = '../escape',
+          'missing dataset id': (d) => d.remove('dataset_id'),
+          'zero version': (d) => d['release_version'] = 0,
+          'missing version': (d) => d.remove('release_version'),
+          'short sha': (d) => d['content_sha256'] = 'abc',
+          'missing published_at': (d) => d.remove('published_at'),
+          'malformed published_at': (d) => d['published_at'] = 'yesterday',
+          'non-bool active': (d) => d['is_active'] = 'true',
+          'missing counts': (d) => d.remove('counts'),
+          'missing count key':
+              (d) => (d['counts'] as Map<String, dynamic>).remove('media'),
+          'negative count':
+              (d) => (d['counts'] as Map<String, dynamic>)['entries'] = -1,
+          'non-int count':
+              (d) => (d['counts'] as Map<String, dynamic>)['links'] = '10',
+          'divisions exceed companies':
+              (d) => (d['counts'] as Map<String, dynamic>)['divisions'] = 7,
+        };
+        for (final entry in mutations.entries) {
+          final data = samahaFixture();
+          entry.value(data);
+          expect(
+            () => SamahaCatalog.fromJson(data),
+            throwsFormatException,
+            reason: entry.key,
+          );
+        }
+        final digestMismatch =
+            samahaFixture()
+              ..['snapshot_sha256'] = List<String>.filled(64, 'c').join();
+        expect(
+          () => SamahaCatalog.fromJson(digestMismatch),
+          throwsFormatException,
+        );
+      },
+    );
   });
 
   group('Feature-scoped state', () {
@@ -500,7 +682,9 @@ void main() {
       'loading, ready and language switching share one immutable snapshot',
       () async {
         final completion = Completer<SamahaCatalog>();
-        final controller = SamahaController(loader: () => completion.future);
+        final controller = SamahaController(
+          loader: ({bool forceRefresh = false}) => completion.future,
+        );
         addTearDown(controller.dispose);
         final loading = controller.load();
         expect(controller.state, SamahaLoadState.loading);
@@ -517,9 +701,11 @@ void main() {
       () async {
         var fail = false;
         final controller = SamahaController(
-          loader: () async {
+          loader: ({bool forceRefresh = false}) async {
             if (fail) {
-              throw StateError('offline');
+              throw const SamahaDirectoryException(
+                SamahaDirectoryErrorKind.unavailable,
+              );
             }
             return SamahaCatalog.fromJson(samahaFixture());
           },
@@ -545,7 +731,9 @@ void main() {
         'media': [],
       });
       final controller = SamahaController(
-        loader: () => calls++ == 0 ? old.future : Future.value(empty),
+        loader:
+            ({bool forceRefresh = false}) =>
+                calls++ == 0 ? old.future : Future.value(empty),
       );
       addTearDown(controller.dispose);
       final first = controller.load();
@@ -556,7 +744,9 @@ void main() {
     });
     test('completion after disposal does not notify or crash', () async {
       final pending = Completer<SamahaCatalog>();
-      final controller = SamahaController(loader: () => pending.future);
+      final controller = SamahaController(
+        loader: ({bool forceRefresh = false}) => pending.future,
+      );
       final load = controller.load();
       controller.dispose();
       pending.complete(SamahaCatalog.fromJson(samahaFixture()));

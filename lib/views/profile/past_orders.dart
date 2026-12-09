@@ -8,6 +8,7 @@ import '../../widgets/customapp_bar.dart';
 import '../../widgets/custombtn.dart';
 import '../../widgets/detailstext1.dart';
 import '../../widgets/detailstext2.dart';
+import '../../widgets/user_initials_avatar.dart';
 import '../availablitycalendar/avaialblity_calendar.dart';
 import '../reviews/writereview.dart';
 
@@ -78,7 +79,7 @@ class PastOrdersState extends State<PastOrders> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const CustomAppBar(text: 'My Orders', text1: ''),
+              const CustomAppBar(text: 'My Bookings', text1: ''),
               const SizedBox(height: 12),
               Expanded(
                 child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -221,16 +222,12 @@ class PastOrdersState extends State<PastOrders> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Image.asset(
-                    'images/lawyer2.png',
+                  PublicInitialsPortrait(
+                    name: lawyerName,
+                    rawImage: b['lawyerImage']?.toString(),
                     width: 80,
                     height: 80,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const Icon(
-                      Icons.person,
-                      size: 48,
-                      color: AppColors.text3Color,
-                    ),
+                    borderRadius: BorderRadius.circular(8),
                   ),
                   const SizedBox(width: 14),
                   Expanded(

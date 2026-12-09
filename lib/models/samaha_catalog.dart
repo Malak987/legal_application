@@ -2,6 +2,83 @@
 /// Product/lawyer accounts, availability, bookings and authorization roles.
 library;
 
+import '../services/public_image_url_resolver.dart';
+
+/// Immutable release identity returned by `rpc_samaha_directory_manifest`,
+/// `rpc_samaha_directory_snapshot`, and `rpc_samaha_directory_entry`.
+/// Every graph read in one response carries this exact dataset identity.
+class SamahaReleaseInfo {
+  const SamahaReleaseInfo._({
+    required this.datasetId,
+    required this.releaseVersion,
+    required this.contentSha256,
+    required this.publishedAt,
+    required this.isActive,
+    required this.counts,
+  });
+
+  factory SamahaReleaseInfo.fromJson(Map<String, dynamic> json) {
+    if (json['schema_version'] != 1) {
+      throw const FormatException('Unsupported directory release schema');
+    }
+    final datasetId = _string(json['dataset_id']);
+    if (!RegExp(r'^[a-z0-9][a-z0-9._-]{2,120}$').hasMatch(datasetId)) {
+      throw const FormatException('Invalid release dataset ID');
+    }
+    final version = json['release_version'];
+    if (version is! int || version < 1) {
+      throw const FormatException('Invalid directory release version');
+    }
+    final sha = _string(json['content_sha256']);
+    final snapshotSha = json['snapshot_sha256'];
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(sha) ||
+        (snapshotSha != null && snapshotSha != sha)) {
+      throw const FormatException('Invalid or inconsistent release digest');
+    }
+    final publishedAt = DateTime.tryParse(_string(json['published_at']));
+    if (publishedAt == null) {
+      throw const FormatException('Missing release publication timestamp');
+    }
+    if (json['is_active'] is! bool) {
+      throw const FormatException('Invalid release active flag');
+    }
+    final rawCounts = _object(json['counts']);
+    final counts = <String, int>{};
+    for (final key in const [
+      'companies',
+      'divisions',
+      'entries',
+      'links',
+      'media',
+    ]) {
+      final value = rawCounts[key];
+      if (value is! int || value < 0) {
+        throw const FormatException('Invalid release counts');
+      }
+      counts[key] = value;
+    }
+    if (counts['divisions']! > counts['companies']!) {
+      throw const FormatException('Inconsistent division count');
+    }
+    return SamahaReleaseInfo._(
+      datasetId: datasetId,
+      releaseVersion: version,
+      contentSha256: sha,
+      publishedAt: publishedAt,
+      isActive: json['is_active'] as bool,
+      counts: Map.unmodifiable(counts),
+    );
+  }
+
+  static const int schemaVersion = 1;
+  final String datasetId;
+  final int releaseVersion;
+  final String contentSha256;
+  final DateTime publishedAt;
+  final bool isActive;
+  final Map<String, int> counts;
+}
+
 enum SamahaEntryKind {
   service,
   person,
@@ -327,10 +404,16 @@ class SamahaMedia {
     : id = _id(row['id']),
       companyId = _id(row['company_id']),
       entryId = _optionalId(row['entry_id']),
-      assetPath = _string(row['asset_path'], optional: true),
+      storageBucket = _string(row['storage_bucket'], optional: true),
+      storagePath = _string(row['storage_path'], optional: true),
+      mimeType = _string(row['mime_type'], optional: true),
+      byteSize = _positiveInt(row['byte_size']),
+      width = _positiveInt(row['width']),
+      height = _positiveInt(row['height']),
       altText = LocalizedContent.fromJson(row['alt_text'], required: true),
       role = _string(row['media_role']),
-      rights = _string(row['rights_status']),
+      publicationBasis = _string(row['publication_basis'], optional: true),
+      rights = _rightsStatus(row),
       displayPolicy = _string(row['display_policy'], optional: true),
       associationStatus = _string(row['association_status'], optional: true),
       sourcePageUrl = _string(row['source_page_url'], optional: true),
@@ -343,78 +426,184 @@ class SamahaMedia {
         optional: true,
       ),
       originalSha256 = _string(row['original_sha256'], optional: true);
+
   factory SamahaMedia.fromJson(Map<String, dynamic> row) {
     _requireReview(row);
     _sources(row);
-    return SamahaMedia._(row);
+    final media = SamahaMedia._(row);
+    if (media.role == 'portrait' && media.entryId == null) {
+      throw const FormatException('Portrait requires an explicit subject');
+    }
+    return media;
   }
+
+  /// Conflicted source-card identities: never display without human
+  /// company-confirmed identity evidence.
+  static const Map<String, String> withheldPortraits = <String, String>{
+    'team_live_e97bf38': 'Hassan Ali',
+    'team_live_a1af742': 'Sherif El-Sebaie',
+  };
+
+  static const int maxBytes = 2 * 1024 * 1024;
+
   final String id,
       companyId,
       role,
       rights,
+      publicationBasis,
       permissionEvidence,
       associationEvidence,
       originalSha256;
   final String? entryId;
+  final String storageBucket, storagePath, mimeType;
+  final int byteSize, width, height;
   final String displayPolicy,
       associationStatus,
       sourcePageUrl,
       originalImageUrl,
       sourceCardSha256;
   final List<SamahaSource> sources;
-  final String assetPath;
   final LocalizedContent altText;
-  bool get isPermitted =>
-      rights == 'permitted' &&
-      RegExp(
-        r'^assets/images/samaha/[A-Za-z0-9_-]+\.(png|jpg|jpeg|webp)$',
-      ).hasMatch(assetPath) &&
-      permissionEvidence.trim().isNotEmpty &&
-      associationEvidence.trim().isNotEmpty &&
-      RegExp(r'^[a-f0-9]{64}$').hasMatch(originalSha256) &&
-      ['logo', 'portrait', 'illustration', 'photo'].contains(role);
 
-  /// Source association is NOT a copyright licence. The requester expressly
-  /// declared permission for these portraits. That per-record declaration must
-  /// be recorded before a reference image may display; it does not change the
-  /// independently unverified rights status or imply an open licence.
+  String? get storageDatasetId => RegExp(
+    r'^published/([a-z0-9][a-z0-9._-]{2,120})/',
+  ).firstMatch(storagePath)?.group(1);
+
+  bool get _hasValidStorageObject {
+    if (resolveSamahaMediaUrl(
+          supabaseUrl: 'https://directory-contract.invalid',
+          bucket: storageBucket,
+          objectPath: storagePath,
+          mediaId: id,
+          originalSha256: originalSha256,
+        ) ==
+        null) {
+      return false;
+    }
+    final expectedMime = switch (storagePath.split('.').last) {
+      'png' => 'image/png',
+      'jpg' => 'image/jpeg',
+      'webp' => 'image/webp',
+      _ => '',
+    };
+    return mimeType == expectedMime &&
+        byteSize > 0 &&
+        byteSize <= maxBytes &&
+        width > 0 &&
+        height > 0 &&
+        const {'logo', 'portrait', 'illustration', 'photo'}.contains(role) &&
+        permissionEvidence.trim().isNotEmpty &&
+        associationEvidence.trim().isNotEmpty;
+  }
+
+  /// Documented licence: separate from company-supplied user declarations.
+  bool get isPermitted =>
+      publicationBasis == 'documented_license' &&
+      rights == 'permitted' &&
+      displayPolicy == 'licensed' &&
+      _hasValidStorageObject;
+
+  /// Company authorization is independent of the still-unverified external
+  /// source-site reuse status. Source association is NOT a copyright licence;
+  /// the company supplied/declared permission for these portraits without
+  /// claiming an open licence.
   bool get isSourceReference {
     final page = samahaWebUri(sourcePageUrl);
     final image = samahaWebUri(originalImageUrl);
-    return rights == 'unverified' &&
-        displayPolicy == 'user_declared_permission' &&
-        permissionEvidence.trim().isNotEmpty &&
-        associationStatus == 'verified_source_card' &&
+    return publicationBasis == 'company_supplied' &&
+        rights == 'unverified' &&
+        const {
+          'user_declared_permission',
+          'company_supplied',
+        }.contains(displayPolicy) &&
+        const {
+          'verified_source_card',
+          'company_confirmed',
+        }.contains(associationStatus) &&
         role == 'portrait' &&
         entryId != null &&
         page?.host == 'samaha-group.com' &&
         image?.host == 'samaha-group.com' &&
         image!.path.startsWith('/wp-content/uploads/') &&
         sources.any((source) => source.url == sourcePageUrl) &&
-        RegExp(
-          r'^assets/images/samaha/[A-Za-z0-9_-]+\.(png|jpg|jpeg|webp)$',
-        ).hasMatch(assetPath) &&
-        associationEvidence.trim().isNotEmpty &&
-        RegExp(r'^[a-f0-9]{64}$').hasMatch(originalSha256) &&
-        RegExp(r'^[a-f0-9]{64}$').hasMatch(sourceCardSha256);
+        RegExp(r'^[a-f0-9]{64}$').hasMatch(sourceCardSha256) &&
+        _hasValidStorageObject;
   }
 
-  bool get isDisplayable => isPermitted || isSourceReference;
+  bool get isCompanySuppliedPermitted =>
+      publicationBasis == 'company_supplied' &&
+      rights == 'permitted' &&
+      const {
+        'user_declared_permission',
+        'company_supplied',
+      }.contains(displayPolicy) &&
+      const {
+        'verified_source_card',
+        'company_confirmed',
+      }.contains(associationStatus) &&
+      _hasValidStorageObject;
+
+  bool get isWithheldWithoutHumanConfirmation =>
+      withheldPortraits.containsKey(entryId) &&
+      associationStatus != 'company_confirmed';
+
+  bool get isDisplayable =>
+      !isWithheldWithoutHumanConfirmation &&
+      (isPermitted || isSourceReference || isCompanySuppliedPermitted);
+
+  /// Resolves the public HTTPS Storage URL against the configured Supabase
+  /// project. Returns `null` (neutral fallback) for non-displayable media,
+  /// mismatched release IDs, or invalid configuration.
+  String? imageUrl(String? supabaseUrl, {String? expectedDatasetId}) {
+    if (!isDisplayable ||
+        (expectedDatasetId != null && storageDatasetId != expectedDatasetId)) {
+      return null;
+    }
+    return resolveSamahaMediaUrl(
+      supabaseUrl: supabaseUrl,
+      bucket: storageBucket,
+      objectPath: storagePath,
+      datasetId: expectedDatasetId ?? storageDatasetId,
+      mediaId: id,
+      originalSha256: originalSha256,
+    );
+  }
 }
 
 /// Only a complete, validated, approved graph is exposed to any public screen.
 /// Missing/unpublished parents and relation endpoints are removed defensively,
-/// and the asset repository additionally rejects an incomplete bundled graph.
+/// and `SamahaRepository` additionally rejects an incomplete RPC graph whose
+/// release identity or counts disagree with its rows.
 class SamahaCatalog {
-  SamahaCatalog._(this.companies, this.entries, this.links, this.media)
-    : _companies = Map.unmodifiable({
-        for (final company in companies) company.id: company,
-      }),
-      _entries = Map.unmodifiable({
-        for (final entry in entries) entry.id: entry,
-      });
+  SamahaCatalog._(
+    this.companies,
+    this.entries,
+    this.links,
+    this.media, {
+    this.release,
+  }) : _companies = Map.unmodifiable({
+         for (final company in companies) company.id: company,
+       }),
+       _entries = Map.unmodifiable({
+         for (final entry in entries) entry.id: entry,
+       });
 
-  factory SamahaCatalog.fromJson(Map<String, dynamic> json) {
+  factory SamahaCatalog.fromJson(
+    Map<String, dynamic> json, {
+    SamahaReleaseInfo? release,
+  }) {
+    final embeddedRelease =
+        json.containsKey('content_sha256')
+            ? SamahaReleaseInfo.fromJson(json)
+            : null;
+    if (release != null &&
+        embeddedRelease != null &&
+        (release.datasetId != embeddedRelease.datasetId ||
+            release.releaseVersion != embeddedRelease.releaseVersion ||
+            release.contentSha256 != embeddedRelease.contentSha256)) {
+      throw const FormatException('Conflicting directory release identity');
+    }
+    final resolvedRelease = release ?? embeddedRelease;
     List<Map<String, dynamic>> approved(String key) =>
         _rows(json[key])
             .where(
@@ -465,6 +654,8 @@ class SamahaCatalog {
             .where(
               (m) =>
                   m.isDisplayable &&
+                  (resolvedRelease == null ||
+                      m.storageDatasetId == resolvedRelease.datasetId) &&
                   companyIds.contains(m.companyId) &&
                   (m.entryId == null ||
                       byId[m.entryId]?.companyId == m.companyId) &&
@@ -480,12 +671,19 @@ class SamahaCatalog {
       List.unmodifiable(entries),
       List.unmodifiable(links),
       List.unmodifiable(media),
+      release: resolvedRelease,
     );
   }
   final List<SamahaCompany> companies;
   final List<SamahaEntry> entries;
   final List<SamahaLink> links;
   final List<SamahaMedia> media;
+
+  /// Present for every Supabase RPC-backed catalogue; absent only in isolated
+  /// pure-model unit fixtures.
+  final SamahaReleaseInfo? release;
+  bool get isEmpty =>
+      companies.isEmpty && entries.isEmpty && links.isEmpty && media.isEmpty;
   final Map<String, SamahaCompany> _companies;
   final Map<String, SamahaEntry> _entries;
   List<SamahaCompany> get divisions =>
@@ -585,7 +783,22 @@ String _id(Object? value) {
   return id;
 }
 
+String _rightsStatus(Map<String, dynamic> row) {
+  final canonical = row['source_rights_status'];
+  final legacy = row['rights_status'];
+  if (canonical != null && legacy != null && canonical != legacy) {
+    throw const FormatException('Conflicting media rights status fields');
+  }
+  return _string(canonical ?? legacy);
+}
+
 String? _optionalId(Object? value) => value == null ? null : _id(value);
+int _positiveInt(Object? value) =>
+    value == null
+        ? 0
+        : value is int && value >= 0
+        ? value
+        : throw const FormatException('Invalid media numeric field');
 int _order(Object? value) =>
     value == null
         ? 0

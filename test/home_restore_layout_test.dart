@@ -6,9 +6,9 @@ import 'package:legalserviceapp/commonwidgets/product_card.dart';
 import 'package:legalserviceapp/constants/colors.dart';
 import 'package:legalserviceapp/models/product_model.dart';
 import 'package:legalserviceapp/views/home/details.dart';
-import 'package:legalserviceapp/views/samaha/samaha_home_section.dart';
 import 'package:legalserviceapp/views/samaha/samaha_pages.dart';
 import 'package:legalserviceapp/views/settings/views/notifications.dart';
+import 'package:legalserviceapp/widgets/user_initials_avatar.dart';
 
 import 'samaha_screens_test.dart' show pumpHome, lawyerPage, lawyer;
 
@@ -111,48 +111,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'restore contract: Samaha is the single last Home section after lawyers',
-    (tester) async {
-      await pumpHome(
-        tester,
-        size: const Size(1280, 900),
-        lawyers: (_) async => lawyerPage(List.generate(4, lawyer), total: 4),
-      );
-      expect(find.byKey(const ValueKey('samaha-language')), findsOneWidget);
-      final scroll = tester.widget<CustomScrollView>(
-        find.byKey(const PageStorageKey('legal-home-scroll')),
-      );
-      final last = scroll.slivers.last as SliverPadding;
-      expect(last.child, isA<SliverToBoxAdapter>());
-      expect(
-        (last.child! as SliverToBoxAdapter).child,
-        isA<SamahaHomeSection>(),
-      );
-      final promotion =
-          tester
-              .getTopLeft(find.byKey(const ValueKey('legal-home-promotion')))
-              .dy;
-      final category =
-          tester.getTopLeft(find.byType(LegalServiceCategories)).dy;
-      expect(promotion, lessThan(category));
-      await reveal(tester, find.byKey(const ValueKey('home-lawyer-lawyer-3')));
-      final lastCard =
-          tester
-              .getBottomLeft(find.byKey(const ValueKey('home-lawyer-lawyer-3')))
-              .dy +
-          tester.state<ScrollableState>(homeScroll()).position.pixels;
-      await reveal(tester, find.byKey(const ValueKey('samaha-home-section')));
-      final section =
-          tester
-              .getTopLeft(find.byKey(const ValueKey('samaha-home-section')))
-              .dy +
-          tester.state<ScrollableState>(homeScroll()).position.pixels;
-      expect(section, greaterThan(lastCard));
-      expect(find.byType(SamahaHomeSection), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('Home ends after the lawyer catalogue', (tester) async {
+    await pumpHome(
+      tester,
+      size: const Size(1280, 900),
+      lawyers: (_) async => lawyerPage(List.generate(4, lawyer), total: 4),
+    );
+    expect(find.byKey(const ValueKey('samaha-home-section')), findsNothing);
+    final scroll = tester.widget<CustomScrollView>(
+      find.byKey(const PageStorageKey('legal-home-scroll')),
+    );
+    expect(scroll.slivers.last, isA<SliverPadding>());
+    expect(tester.takeException(), isNull);
+  });
 
   for (final language in ['en', 'ar']) {
     for (final viewport in [
@@ -179,8 +150,6 @@ void main() {
           final grid = tester.widget<SliverGrid>(find.byType(SliverGrid));
           final delegate =
               grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
-          // Mobile portrait is always two columns now (320/360/390/430),
-          // and wider layouts stay at two rather than growing oversized cards.
           expect(delegate.crossAxisCount, 2);
           await reveal(
             tester,
@@ -189,33 +158,47 @@ void main() {
           final first = tester.getRect(
             find.byKey(const ValueKey('home-lawyer-lawyer-0')),
           );
-          {
-            final second = tester.getRect(
-              find.byKey(const ValueKey('home-lawyer-lawyer-1')),
-            );
-            expect(first.top, closeTo(second.top, .01));
-            expect(first.width, closeTo(second.width, .01));
-            expect(
-              language == 'ar'
-                  ? first.left > second.left
-                  : first.left < second.left,
-              isTrue,
-            );
-            expect(
-              (first.center.dx - second.center.dx).abs() - first.width,
-              closeTo(12, .01),
-            );
-          }
+          final second = tester.getRect(
+            find.byKey(const ValueKey('home-lawyer-lawyer-1')),
+          );
+          expect(first.top, closeTo(second.top, .01));
+          expect(first.width, closeTo(second.width, .01));
+          expect(
+            language == 'ar'
+                ? first.left > second.left
+                : first.left < second.left,
+            isTrue,
+          );
+          expect(
+            (first.center.dx - second.center.dx).abs() - first.width,
+            closeTo(16, .01),
+          );
           expect(first.left, greaterThanOrEqualTo(0));
           expect(first.right, lessThanOrEqualTo(viewport.width));
           final card = tester.widget<ProductCard>(
             find.byKey(const ValueKey('home-lawyer-lawyer-1')),
           );
           expect(card.name, 'Existing Lawyer 1');
-          expect(card.imagePath, 'images/lawyer2.png');
+          expect(card.imagePath, 'lawyer-avatars/lawyer-1.png');
           expect(card.price, 'EGP 50');
           expect(card.rating, 4.5);
           expect(card.lawyer!.specialty, 'Family law');
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('home-lawyer-lawyer-1')),
+              matching: find.byType(PublicInitialsPortrait),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('home-lawyer-lawyer-1')),
+              matching: find.byKey(
+                const ValueKey('public-portrait-network-image'),
+              ),
+            ),
+            findsOneWidget,
+          );
           expect(
             Directionality.of(tester.element(find.byType(ProductCard).first)),
             language == 'ar' ? TextDirection.rtl : TextDirection.ltr,
@@ -368,6 +351,15 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Family law'), findsOneWidget);
+        // Legacy stock path must render the lawyer's own initials, never a
+        // bundled stock photo or arbitrary AssetImage.
+        expect(find.byType(PublicInitialsPortrait), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('public-portrait-initials')),
+          findsOneWidget,
+        );
+        expect(find.text('PN'), findsOneWidget);
+        expect(find.byType(Image), findsNothing);
         final spokenLabel = tester.getSemantics(find.byType(ProductCard)).label;
         expect('Published name'.allMatches(spokenLabel).length, 1);
         await tester.tap(find.byIcon(Icons.favorite_border));

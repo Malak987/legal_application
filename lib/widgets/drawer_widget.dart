@@ -1,7 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:legalserviceapp/constants/colors.dart';
-import 'package:legalserviceapp/views/aicasepredictiontool/aicaseprditionaitool.dart'; // Ensure correct path
-import 'package:legalserviceapp/views/aidocumentsreview/aireview.dart'; // Ensure correct path
 import 'package:legalserviceapp/views/cases/cases.dart'; // Ensure correct path
 import 'package:legalserviceapp/views/popularlawyers/popularlawyers.dart'; // Ensure correct path
 import 'package:legalserviceapp/views/tasks/tasks.dart'; // Ensure correct path
@@ -15,13 +15,13 @@ import '../views/reviews/reviews.dart'; // Ensure correct path
 import '../views/search/search_screen.dart'; // Ensure correct path
 import '../views/settings/settings.dart'; // Ensure correct path
 import '../views/booking/booking.dart'; // Ensure correct path
-import '../views/chatbot/chatbot.dart'; // Ensure correct path
 import '../views/earnings/earnings.dart'; // Ensure correct path
 import '../views/favorites/favorite_screen.dart'; // Ensure correct path
 import '../views/messages/chat_screen.dart'; // Ensure correct path
 import '../views/subscription/subscription.dart'; // Ensure correct path
 import '../views/wallet/wallet_screen.dart'; // Ensure correct path
 import '../state/session_scope.dart';
+import 'user_initials_avatar.dart';
 
 class DrawerWidget extends StatefulWidget {
   const DrawerWidget({super.key});
@@ -83,10 +83,15 @@ class _DrawerWidgetState extends State<DrawerWidget> {
         (profile?.displayName ?? '').trim().isEmpty ? 'Guest' : profile!.displayName;
     final email = profile?.email ?? '';
 
-    return Container(
-      // Consider setting a max width for larger screens
-      // width: MediaQuery.of(context).size.width * 0.75, // Example width constraint
-      margin: const EdgeInsets.only(right: 60), // Keep margin if desired for visual effect
+    final drawerWidth = math.min(
+      MediaQuery.of(context).size.width * 0.84,
+      340.0,
+    );
+    final isLawyer = profile?.isLawyer == true;
+
+    return SafeArea(
+      child: Container(
+      width: drawerWidth,
       decoration: BoxDecoration(
         color: Colors.white, // Use Theme.of(context).canvasColor for theme consistency?
         borderRadius: const BorderRadius.only(
@@ -114,10 +119,10 @@ class _DrawerWidgetState extends State<DrawerWidget> {
           Padding(
             padding: const EdgeInsets.only(left: 5.0, bottom: 10.0), // Add padding to header
             child: ListTile(
-              leading: ClipRRect(
-                borderRadius: BorderRadius.circular(40),
-                // Consider using NetworkImage or a placeholder if image might be dynamic
-                child: Image.asset('images/c3.png', width: 50, height: 50, fit: BoxFit.cover),
+              leading: UserInitialsAvatar(
+                name: displayName,
+                imageUrl: profile?.avatar,
+                radius: 25,
               ),
               title: Text(
                 displayName,
@@ -194,47 +199,17 @@ class _DrawerWidgetState extends State<DrawerWidget> {
             onTap: () => navigateTo(const ChatScreen()),
           ),
 
-          // AI Tools Section (Optional Grouping)
-          // Padding(
-          //   padding: const EdgeInsets.only(top: 15.0, left: 10.0, bottom: 5.0),
-          //   child: Text("AI Tools", style: TextStyle(color: Colors.grey[600], fontWeight: FontWeight.w500)),
-          // ),
-          buildMenuItem(
-            title: "Legal AI Chatbot",
-            icon: Icons.smart_toy_outlined, // Icon for AI/bot
-            onTap: () => navigateTo(const LegalChatScreen()),
-          ),
-          buildMenuItem(
-            title: "Case Prediction Tool",
-            icon: Icons.online_prediction_outlined, // Icon for prediction/analytics
-            onTap: () => navigateTo(const CasePredictionTool()),
-          ),
-          buildMenuItem(
-            title: "Document Review AI",
-            icon: Icons.find_in_page_outlined, // Icon for document analysis/search
-            onTap: () => navigateTo(const DocumentReviewAI()),
-          ),
-
-          // Other Features
           buildMenuItem(
             title: "Favorite Lawyers", // More descriptive title
             icon: Icons.favorite_border, // Favorite outline
             onTap: () => navigateTo(const FavoriteScreen()),
           ),
-          // "Bookmarks" and "Favorite Lawyers" are the same concept in this
-          // app. The Bookmark screen only ever rendered sample products, so
-          // this entry opens the real, backend-backed screen instead.
-          buildMenuItem(
-            title: "Bookmarks",
-            icon: Icons.bookmark_border,
-            onTap: () => navigateTo(const FavoriteScreen()),
-          ),
-
-          buildMenuItem(
-            title: "Earnings",
-            icon: Icons.account_balance_outlined, // Icon often used for finance/balance
-            onTap: () => navigateTo(const EarningsScreen()),
-          ),
+          if (isLawyer)
+            buildMenuItem(
+              title: "Earnings",
+              icon: Icons.account_balance_outlined,
+              onTap: () => navigateTo(const EarningsScreen()),
+            ),
           buildMenuItem(
             title: "Wallet",
             icon: Icons.account_balance_wallet_outlined, // Wallet outline
@@ -284,6 +259,7 @@ class _DrawerWidgetState extends State<DrawerWidget> {
           const SizedBox(height: 20), // Add some space at the bottom
         ],
         ),
+      ),
       ),
     );
   }

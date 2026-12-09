@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import '../config/ai_config.dart';
 import '../models/lawyer_availability.dart';
 import '../models/legal_category.dart';
 import '../models/paginated_result.dart';
@@ -23,6 +22,10 @@ class AppRepository {
       'id,category_id,name,specialty,price,price_value,image,rating,location,experience,bio,is_popular,is_top';
 
   String? get currentUid => _api.currentUid;
+
+  /// Read-only access to the shared validated transport for feature
+  /// repositories backed by public RPC contracts.
+  ApiClient get apiClient => _api;
 
   /// Public project URL / publishable key and a fresh user token, used only by
   /// the Realtime channel handshake. No secret key ever reaches the client.
@@ -920,69 +923,52 @@ class AppRepository {
   String newClientMessageId() => _newIdempotencyKey();
 
   // -------------------------------------------------------------------------
-  // Storage and trusted Edge Functions
+  // Trusted Edge Functions
   // -------------------------------------------------------------------------
 
-  Future<String> uploadLegalDocumentPdf(List<int> bytes) =>
-      _api.uploadPrivatePdf(bytes);
-
-  Future<Map<String, dynamic>> _invokeAiAssistant(Map<String, dynamic> body) =>
-      _api.invokeSupabaseFunction(AiConfig.edgeFunction, body);
-
-  Future<Map<String, dynamic>> analyzeLegalDocument(String objectPath) async {
-    final result = await _invokeAiAssistant(<String, dynamic>{
-      'action': 'analyze_document',
-      'objectPath': objectPath,
-      'consent': true,
-    });
-    final analysis = result['analysis'];
-    if (analysis is! String || analysis.trim().isEmpty) {
-      throw ApiException('The AI function returned no document analysis.', 502);
+  /// Invokes the caller-JWT-verified `delete-my-account` Edge Function.
+  /// Never sends a target user ID: the server resolves identity from the JWT.
+  Future<void> deleteMyAccount() async {
+    final result = await _api.invokeSupabaseFunction(
+      'delete-my-account',
+      const <String, dynamic>{'confirm': true},
+    );
+    // Live Full Purge contract: sign-in revocation AND profile removal must
+    // both be confirmed. Never accept an anonymized/retained profile as a
+    // completed deletion.
+    if (result['deleted'] != true ||
+        result['authRevoked'] != true ||
+        result['profilePurged'] != true ||
+        result['profileRetained'] != false) {
+      // A 2xx body can still report that sign-in access was revoked while a
+      // later verification flag is missing/false. Preserve that fact and any
+      // server code so SessionController wipes local credentials instead of
+      // leaving the user apparently signed in, and so the UI never masks a
+      // real server outcome behind a generic network failure message.
+      final authRevoked = result['authRevoked'] == true;
+      final rawCode = result['code']?.toString().trim() ?? '';
+      final code = rawCode.isNotEmpty
+          ? rawCode
+          : (authRevoked
+                ? 'PROFILE_PURGE_UNVERIFIED'
+                : 'ACCOUNT_DELETION_UNCONFIRMED');
+      final serverMessage = result['message']?.toString().trim() ?? '';
+      throw ApiException(
+        authRevoked
+            ? (serverMessage.isNotEmpty
+                  ? serverMessage
+                  : 'Your sign-in access was revoked, but complete profile '
+                        'deletion could not be confirmed.')
+            : (serverMessage.isNotEmpty
+                  ? serverMessage
+                  : 'The server did not confirm permanent account deletion.'),
+        502,
+        kind: ApiErrorKind.invalidResponse,
+        code: code,
+        authRevoked: authRevoked ? true : null,
+      );
     }
-    return <String, dynamic>{
-      'analysis': analysis,
-      'cleanupRequired': result['cleanup_required'] == true,
-    };
   }
-
-  Future<String> predictCaseOutcome({
-    required String jurisdiction,
-    required String caseType,
-    required String description,
-    required int precedentWeight,
-    required int argumentStrength,
-    required int evidenceQuality,
-  }) async {
-    final result = await _invokeAiAssistant(<String, dynamic>{
-      'action': 'predict_case',
-      'jurisdiction': jurisdiction,
-      'caseType': caseType,
-      'description': description,
-      'precedentWeight': precedentWeight,
-      'argumentStrength': argumentStrength,
-      'evidenceQuality': evidenceQuality,
-    });
-    final prediction = result['prediction'];
-    if (prediction is! String || prediction.trim().isEmpty) {
-      throw ApiException('The AI function returned no case analysis.', 502);
-    }
-    return prediction;
-  }
-
-  Future<String> askLegalAssistant(String question) async {
-    final result = await _invokeAiAssistant(<String, dynamic>{
-      'action': 'legal_chat',
-      'question': question,
-    });
-    final answer = result['answer'];
-    if (answer is! String || answer.trim().isEmpty) {
-      throw ApiException('The AI function returned no answer.', 502);
-    }
-    return answer;
-  }
-
-  Future<void> deleteTemporaryLegalDocument(String objectPath) =>
-      _api.deletePrivatePdf(objectPath);
 
   // -------------------------------------------------------------------------
   // Favorites
@@ -1153,9 +1139,9 @@ class AppRepository {
         lastId = id;
       }
 
+      final total = expectedTotal;
       if (result.items.isEmpty) {
-        if (result.hasMore ||
-            (rowsById.length != expectedTotal)) {
+        if (result.hasMore || rowsById.length != total) {
           throw ApiException.invalidResponse(
             'Supabase returned an incomplete authenticated collection.',
           );
@@ -1170,7 +1156,7 @@ class AppRepository {
       cursor = lastId;
 
       if (!result.hasMore) {
-        if (rowsById.length != expectedTotal) {
+        if (rowsById.length != total) {
           throw ApiException.invalidResponse(
             'Supabase returned fewer records than its exact count.',
           );

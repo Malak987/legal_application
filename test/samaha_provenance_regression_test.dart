@@ -29,7 +29,7 @@ void main() {
           addTearDown(tester.view.resetDevicePixelRatio);
           final catalog = SamahaCatalog.fromJson(samahaFixture());
           final controller = SamahaController(
-            loader: () async => catalog,
+            loader: ({bool forceRefresh = false}) async => catalog,
             language: language,
           );
           await controller.load();
@@ -167,7 +167,9 @@ void main() {
     'pending directory reload after leaving/disposal cannot notify stale widgets',
     (tester) async {
       final pending = Completer<SamahaCatalog>();
-      final controller = SamahaController(loader: () => pending.future);
+      final controller = SamahaController(
+        loader: ({bool forceRefresh = false}) => pending.future,
+      );
       await tester.pumpWidget(
         MaterialApp(home: SamahaDirectoryPage(controller: controller)),
       );

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'app_bootstrap.dart';
+import 'config/app_brand_config.dart';
 import 'config/supabase_client_config.dart';
 import 'constants/colors.dart';
 import 'services/chat_realtime.dart';
@@ -39,18 +40,21 @@ Future<void> main() async {
     bootstrapApp(
       initialCallbackUri: initialCallbackUri,
       buildApp: (session) => MyApp(session: session, userCache: userCache),
-      createSession:
-          (config) => createSupabaseSession(
-            config,
-            userCache: userCache,
-            recoveryLinkStream: appLinks.uriLinkStream,
-          ),
+      createSession: (config) => createSupabaseSession(
+        config,
+        userCache: userCache,
+        recoveryLinkStream: appLinks.uriLinkStream,
+      ),
     ),
   );
 }
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key, this.session, this.userCache});
+  const MyApp({
+    super.key,
+    this.session,
+    this.userCache,
+  });
 
   /// Supplied by [bootstrapApp] (already started) or by tests. When omitted
   /// the app builds and starts its own session from the validated config.
@@ -87,10 +91,6 @@ class _MyAppState extends State<MyApp> {
     // Restore the encrypted Supabase refresh-token session before protected
     // screens are selected. Missing public config leaves the user signed out
     // with an actionable auth error rather than falling back to Firebase.
-    if (_ownsSession) {
-      _session.start();
-    }
-
     // One Realtime connection for the whole app. Each socket handshake gets a
     // fresh JWT; the service only marks it connected after both table joins are
     // acknowledged, and a rejected join tears down the socket and retries.
@@ -103,19 +103,15 @@ class _MyAppState extends State<MyApp> {
       tokenProvider: repository.realtimeAccessToken,
     );
     _chatRealtime = realtime;
-
-    // Exactly one listener and one subscription for this widget's lifetime.
-    // These used to be registered from `didChangeDependencies` as well, which
-    // runs again whenever an inherited widget changes: every duplicate asked
-    // Realtime for another access token and re-entered `setSession`, and the
-    // previous `authSessionChanges` subscription was replaced without being
-    // cancelled. Do not open a privileged-by-role channel until the client
-    // profile has been validated; token-only refresh events update the socket
-    // without forcing a duplicate profile read.
+    // Subscribe exactly once here. Subscribing again in didChangeDependencies
+    // leaked listeners and opened duplicate Realtime work on every rebuild.
     session.addListener(_syncRealtimeSession);
     _authSessionSubscription = session.authSessionChanges.listen(
       _syncRealtimeSession,
     );
+    if (_ownsSession) {
+      session.start();
+    }
     _syncRealtimeSession();
   }
 
@@ -125,7 +121,7 @@ class _MyAppState extends State<MyApp> {
     if (realtime == null) return;
     final session = _session;
     final user = session.user;
-    final authUser = session.authUser;
+    final authUser = session.currentAuthUser;
     final verified =
         session.status == SessionStatus.signedIn &&
         user != null &&
@@ -178,11 +174,16 @@ class _MyAppState extends State<MyApp> {
         child: MaterialApp(
           navigatorKey: _navigatorKey,
           debugShowCheckedModeBanner: false,
-          title: 'Legal Services App',
+          title: AppBrandConfig.appNameEn,
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           supportedLocales: const [Locale('en'), Locale('ar')],
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           theme: ThemeData(
             scaffoldBackgroundColor: AppColors.bgColor,
+            colorSchemeSeed: AppBrandConfig.navy,
             useMaterial3: true,
           ),
           home: const SplashScreen(),

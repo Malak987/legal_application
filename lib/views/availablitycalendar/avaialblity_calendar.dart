@@ -73,7 +73,7 @@ class AvailabilityCalendarScheduleScreenState
   /// inside a scroll view — it needs a bounded height, otherwise it throws
   /// "Vertical viewport was given unbounded height" and no day cells exist to
   /// tap. Room for the header, the weekday row and six weeks of days.
-  static const double calendarHeight = 320;
+  static const double calendarHeight = 336;
 
   // ---- chosen lawyer -------------------------------------------------------
   String? _lawyerId;
@@ -563,6 +563,7 @@ class AvailabilityCalendarScheduleScreenState
         },
         rowHeight: 42,
         daysOfWeekHeight: 20,
+        sixWeekMonthsEnforced: true,
         headerStyle: const HeaderStyle(
           formatButtonVisible: false,
           titleCentered: true,

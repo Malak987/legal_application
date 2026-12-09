@@ -1,0 +1,11 @@
+# Template ONLY — copy to legal_app/android/key.properties (git-ignored, chmod 600)
+# or generate via:
+#   legal_app/tool/prepare_android_release.sh --generate-upload-keystore /secure/path/samaha-upload.jks --write-key-properties
+#
+# NEVER commit key.properties, *.jks, *.keystore, or passwords.
+# NEVER point storeFile at debug.keystore (~/.android/debug.keystore is refused).
+# storeFile: absolute path recommended; relative paths resolve against this file's directory.
+storeFile=/ABSOLUTE/PATH/TO/samaha-upload.jks
+storePassword=__REPLACE_WITH_UPLOAD_STORE_PASSWORD_MIN_12_CHARS__
+keyAlias=samaha-upload
+keyPassword=__REPLACE_WITH_UPLOAD_KEY_PASSWORD_MIN_12_CHARS__

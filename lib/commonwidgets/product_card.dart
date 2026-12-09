@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 
 import '../constants/colors.dart';
 import '../models/product_model.dart';
 import '../views/home/details.dart';
+import '../widgets/user_initials_avatar.dart';
 
 class ProductCard extends StatefulWidget {
   final String imagePath;
@@ -167,62 +167,13 @@ class _ProductCardState extends State<ProductCard> {
   }
 
   Widget _buildImageSection() {
-    final fallback = Image.asset(
-      'images/lawyer2.png',
-      fit: BoxFit.cover,
-      alignment: Alignment.topCenter,
-      width: double.infinity,
-      height: double.infinity,
-      errorBuilder:
-          (_, __, ___) => Container(
-            color: AppColors.bgColor,
-            child: const Icon(Icons.person, color: AppColors.text3Color),
-          ),
-    );
-
-    Widget imageWidget;
-    if (widget.imagePath.isEmpty) {
-      imageWidget = fallback;
-    } else if (widget.imagePath.startsWith('http')) {
-      imageWidget = CachedNetworkImage(
-        imageUrl: widget.imagePath,
-        fit: BoxFit.cover,
-        alignment: Alignment.topCenter,
-        width: double.infinity,
-        height: double.infinity,
-        placeholder:
-            (context, url) => Container(
-              color: Colors.grey[200],
-              child: const Center(
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  valueColor: AlwaysStoppedAnimation<Color>(
-                    AppColors.buttonColor,
-                  ),
-                ),
-              ),
-            ),
-        errorWidget: (context, url, error) => fallback,
-        fadeOutDuration: const Duration(milliseconds: 500),
-        fadeInDuration: const Duration(milliseconds: 500),
-      );
-    } else {
-      imageWidget = Image.asset(
-        widget.imagePath,
-        fit: BoxFit.cover,
-        alignment: Alignment.topCenter,
-        width: double.infinity,
-        height: double.infinity,
-        errorBuilder: (_, __, ___) => fallback,
-      );
-    }
-
     return Stack(
       fit: StackFit.expand,
       children: [
-        ClipRRect(
+        PublicInitialsPortrait(
+          name: widget.name,
+          rawImage: widget.imagePath,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-          child: imageWidget,
         ),
         PositionedDirectional(
           top: 1,

@@ -12,7 +12,6 @@ import '../../services/app_repository.dart';
 import '../../services/samaha_repository.dart';
 import '../../state/session_scope.dart';
 import '../../state/samaha_controller.dart';
-import '../samaha/samaha_home_section.dart';
 import '../samaha/samaha_widgets.dart';
 import '../samaha/samaha_strings.dart';
 
@@ -49,13 +48,15 @@ class _HomePageState extends State<HomePage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Static directory assets load independently of authentication/network.
-    // Only operational lawyers/categories use the shared session repository.
+    // The public Samaha directory reads published Supabase RPC releases through
+    // the same validated ApiClient as operational reads (no bundled fallback).
     if (_loaded) return;
     _loaded = true;
     _samaha = SamahaController(
       loader:
-          SamahaRepository(bundle: DefaultAssetBundle.of(context)).fetchCatalog,
+          SamahaRepository(
+            apiClient: SessionScope.read(context).repository.apiClient,
+          ).fetchCatalog,
       language: WidgetsBinding.instance.platformDispatcher.locale.languageCode,
     );
     unawaited(_samaha.load());
@@ -176,7 +177,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _refreshHome() async {
-    await Future.wait([_load(), _loadCategories(), _samaha.load()]);
+    await Future.wait([_load(), _loadCategories(), _samaha.refresh()]);
   }
 
   @override
@@ -200,30 +201,10 @@ class _HomePageState extends State<HomePage> {
                   );
                   final width = constraints.maxWidth - padding * 2;
                   final scale = MediaQuery.textScalerOf(context).scale(1);
-                  // ---- Two-column mobile grid ------------------------------
-                  // Phones were showing one wide card per row because the
-                  // breakpoint demanded 200 logical pixels of card width. The
-                  // grid is now two columns on every mobile-portrait width
-                  // (320/360/390/430), which keeps each card ~136-207 dp: wide
-                  // enough for the thumbnail, a two-line title and the
-                  // rating/price wrap that `ProductCard` already does.
-                  //
-                  // Wider layouts stay at two columns as well; the extra width
-                  // becomes a wider gutter instead of an oversized card.
-                  const spacing = 12.0;
-                  const minCardWidth = 128.0;
-                  final maxColumnsByWidth =
-                      ((width + spacing) / (minCardWidth + spacing)).floor();
-                  final columns = maxColumnsByWidth.clamp(1, 2);
-                  final cardWidth = (width - (columns - 1) * spacing) / columns;
-                  // Height follows the real card contents. `ProductCard` is a
-                  // 3:4-ish tile (thumbnail on top of a text block), so ~1.3x
-                  // the width fits the image, the two-line Arabic title, the
-                  // specialty line and the rating/price row without clipping.
-                  // The 360 dp floor keeps the text block tappable at 320 dp;
-                  // enlarged system text adds room because the block grows.
+                  const columns = 2;
+                  final cardWidth = (width - (columns - 1) * 16) / columns;
                   final cardHeight =
-                      math.min(420.0, math.max(318.0, cardWidth * 1.32)) +
+                      math.min(520.0, math.max(340.0, cardWidth * .92)) +
                       math.max(0.0, scale - 1) * 160;
                   return RefreshIndicator(
                     onRefresh: _refreshHome,
@@ -339,8 +320,8 @@ class _HomePageState extends State<HomePage> {
                                     gridDelegate:
                                         SliverGridDelegateWithFixedCrossAxisCount(
                                           crossAxisCount: columns,
-                                          crossAxisSpacing: spacing,
-                                          mainAxisSpacing: spacing,
+                                          crossAxisSpacing: 16,
+                                          mainAxisSpacing: 16,
                                           mainAxisExtent: cardHeight,
                                         ),
                                     delegate: SliverChildBuilderDelegate((
@@ -416,17 +397,6 @@ class _HomePageState extends State<HomePage> {
                                 ],
                               );
                             },
-                          ),
-                        ),
-                        // One directory, after all loaded lawyers and their
-                        // paging/error controls, in every operational state.
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(padding, 0, padding, 24),
-                          sliver: SliverToBoxAdapter(
-                            child: SamahaHomeSection(
-                              controller: _samaha,
-                              showLanguageControl: false,
-                            ),
                           ),
                         ),
                       ],

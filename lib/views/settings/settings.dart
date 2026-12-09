@@ -1,62 +1,102 @@
 import 'package:flutter/material.dart';
-import '../../constants/colors.dart';
+
+import '../../config/app_brand_config.dart';
 import '../../widgets/customapp_bar.dart';
+import '../profile/delete_account_screen.dart';
 import 'views/faqs.dart';
 import 'views/notifications.dart';
 import 'views/privacyandpolicy.dart';
 import 'views/termsofservices.dart';
 
-class Settings extends StatefulWidget {
+class Settings extends StatelessWidget {
   const Settings({super.key});
 
-  @override
-  State<Settings> createState() => _SettingsState();
-}
-
-class _SettingsState extends State<Settings> {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
       child: Scaffold(
-        body: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 14),
-            child: Column(
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 14),
               children: [
-                const CustomAppBar(text: 'Settings', text1:''),
-                const SizedBox(height: 20),
+                const CustomAppBar(text: 'Settings', text1: ''),
+                const SizedBox(height: 16),
                 TabContainer(
                   text: 'Notifications',
-                  icon: Icons.notifications,
-                  onTap: () {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const GroceryNotifications()));
-
-
-                    // Add your onTap logic here
-                  },
+                  icon: Icons.notifications_outlined,
+                  onTap:
+                      () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const GroceryNotifications(),
+                        ),
+                      ),
                 ),
                 TabContainer(
                   text: 'Privacy Policy',
-                  icon: Icons.privacy_tip,
-                  onTap: () {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyandPolicy()));
-                  },
+                  icon: Icons.privacy_tip_outlined,
+                  onTap:
+                      () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PrivacyandPolicy(),
+                        ),
+                      ),
                 ),
                 TabContainer(
-                  text: 'Terms Of Service',
-                  icon: Icons.article,
-                  onTap: () {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const TermsOfServices()));
-                  },
+                  text: 'Terms of Service',
+                  icon: Icons.article_outlined,
+                  onTap:
+                      () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const TermsOfServices(),
+                        ),
+                      ),
                 ),
                 TabContainer(
                   text: 'FAQ',
                   icon: Icons.help_outline,
-                  onTap: () {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const FaqsScreen()));
-                  },
+                  onTap:
+                      () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const FaqsScreen(),
+                        ),
+                      ),
                 ),
-
+                TabContainer(
+                  text: 'Email Support',
+                  icon: Icons.mail_outline,
+                  onTap: () => AppBrandConfig.emailSupport(context),
+                ),
+                TabContainer(
+                  text: 'Call Samaha (${AppBrandConfig.supportPhoneDisplay})',
+                  icon: Icons.phone_outlined,
+                  onTap: () => AppBrandConfig.callSupport(context),
+                ),
+                const SizedBox(height: 8),
+                TabContainer(
+                  text: 'Delete Account',
+                  icon: Icons.delete_forever_outlined,
+                  destructive: true,
+                  onTap:
+                      () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const DeleteAccountScreen(),
+                        ),
+                      ),
+                ),
+                const SizedBox(height: 18),
+                const Center(
+                  child: Text(
+                    '${AppBrandConfig.appNameEn} · ${AppBrandConfig.bundleId}',
+                    style: TextStyle(fontSize: 12, color: Colors.black45),
+                  ),
+                ),
               ],
             ),
           ),
@@ -66,40 +106,38 @@ class _SettingsState extends State<Settings> {
   }
 }
 
-
 class TabContainer extends StatelessWidget {
   final String text;
   final IconData icon;
   final VoidCallback onTap;
+  final bool destructive;
 
-  const TabContainer({super.key,
+  const TabContainer({
+    super.key,
     required this.text,
     required this.icon,
     required this.onTap,
+    this.destructive = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Card(
-        color: Colors.white,
-        elevation: 3,
-
-        child: Padding(
-          padding: const EdgeInsets.all(13.0),
-          child: Row(
-            children: [
-              Icon(icon, color: AppColors.text3Color),
-              const SizedBox(width: 14,),
-              Text(text, style: const TextStyle(color: AppColors.text3Color)),
-              const Spacer(),
-              const Icon(Icons.arrow_forward_ios, size: 16,color: AppColors.text3Color,),
-
-
-            ],
+    final color = destructive ? Colors.red.shade700 : AppBrandConfig.navy;
+    return Card(
+      color: Colors.white,
+      elevation: 1,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      child: ListTile(
+        onTap: onTap,
+        leading: Icon(icon, color: color),
+        title: Text(
+          text,
+          style: TextStyle(
+            color: color,
+            fontWeight: destructive ? FontWeight.w600 : FontWeight.w500,
           ),
         ),
+        trailing: Icon(Icons.arrow_forward_ios, size: 16, color: color),
       ),
     );
   }

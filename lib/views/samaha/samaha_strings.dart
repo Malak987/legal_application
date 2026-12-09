@@ -26,16 +26,16 @@ class SamahaStrings {
   String get roleFilter => t('Published role', 'المسمى المنشور');
   String get sourcePhoto => t('Source photograph', 'صورة من المصدر');
   String get rightsUnknown => t(
-    'The requester declared photo permission; no permission document was supplied or independently verified.',
-    'أقرّ صاحب الطلب بوجود إذن للصورة؛ لم تُرفق وثيقة الإذن أو تُدقّق بصورة مستقلة.',
+    'Company-supplied photograph; external source-site reuse rights are not independently verified and no open licence is claimed.',
+    'صورة مقدمة من الشركة؛ حقوق إعادة الاستخدام في المصدر الخارجي غير مدققة بصورة مستقلة، ولا يُدّعى ترخيص مفتوح.',
   );
   String get teamDirectoryNotice => t(
-    'Published company profiles, not platform lawyer accounts. Photo permission declared by the requester; documentation not supplied.',
-    'ملفات منشورة للشركة وليست حسابات محامي المنصة. أقرّ صاحب الطلب بإذن الصور؛ لم تُرفق وثيقته.',
+    'Published company profiles, not platform lawyer accounts. Portraits are company-supplied; external source rights remain unverified.',
+    'ملفات منشورة للشركة وليست حسابات محامي المنصة. الصور مقدمة من الشركة؛ حقوق المصدر الخارجي غير مدققة.',
   );
   String get photoNotice => t(
-    'Source photographs are shown on the requester’s permission declaration, not an independently verified licence. Ambiguous associations use a neutral placeholder.',
-    'تُعرض صور المصدر استنادًا إلى إقرار صاحب الطلب بالإذن، لا إلى ترخيص مدقّق مستقلاً. تظهر صور بديلة محايدة عند التباس النسبة.',
+    'Portraits are published on company-supplied authorization, recorded separately from unverified source-site rights. Withheld or failed images use a neutral placeholder.',
+    'تُنشر الصور بتفويض مقدم من الشركة يُسجَّل مستقلاً عن حقوق المصدر الخارجي غير المدققة. تظهر بدائل محايدة للصور المحجوبة أو تعذّر تحميلها.',
   );
   String get portraitUnavailable =>
       t('Verified portrait unavailable', 'لا تتوفر صورة موثوقة النسبة');
@@ -69,9 +69,29 @@ class SamahaStrings {
   String get loading => t('Loading the directory…', 'جارٍ تحميل الدليل…');
   String get unavailable =>
       t('The directory is unavailable', 'الدليل غير متاح حاليًا');
-  String get assetHelp => t(
-    'This directory is included in the app. Retry loading it; if the problem continues, update or reinstall the app.',
-    'هذا الدليل مضمّن في التطبيق. أعد تحميله، وإذا استمرت المشكلة فحدّث التطبيق أو أعد تثبيته.',
+  String get loadErrorHelp => t(
+    'Check your internet connection and retry. The public directory is loaded from the published company release.',
+    'تحقق من اتصالك بالإنترنت ثم أعد المحاولة. يُحمَّل الدليل العام من الإصدار المنشور للشركة.',
+  );
+  String get unpublishedTitle => t(
+    'No directory release is published yet',
+    'لم يُنشر إصدار من الدليل بعد',
+  );
+  String get unpublishedHelp => t(
+    'The company directory has no active published release right now. Please check again later.',
+    'لا يوجد حاليًا إصدار منشور ونشط لدليل الشركة. يُرجى المحاولة لاحقًا.',
+  );
+  String get notFoundHelp => t(
+    'This release or profile is not published. It may have been replaced by a newer reviewed release.',
+    'هذا الإصدار أو الملف غير منشور، وربما استُبدل بإصدار أحدث معتمد.',
+  );
+  String get configErrorHelp => t(
+    'Supabase public configuration is missing or invalid in this build. Rebuild with the public project URL and anon key.',
+    'إعدادات Supabase العامة مفقودة أو غير صالحة في هذا البناء. أعد البناء باستخدام رابط المشروع والمفتاح العام.',
+  );
+  String get invalidDataHelp => t(
+    'The published release failed integrity validation, so nothing partial was shown. Retry or check again after a reviewed release is published.',
+    'لم يجتز الإصدار المنشور فحص السلامة، لذلك لم يُعرض محتوى جزئي. أعد المحاولة بعد نشر إصدار معتمد.',
   );
   String get retry => t('Retry directory', 'إعادة تحميل الدليل');
   String get empty => t(
@@ -128,12 +148,12 @@ class SamahaStrings {
     'Opens outside Legal in your browser. An internet connection may be needed.',
     'يُفتح خارج Legal في المتصفح، وقد يتطلب اتصالًا بالإنترنت.',
   );
-  String get offlineDirectory => t(
-    'Samaha Group · Offline directory',
-    'سماحة جروب · دليل متاح دون إنترنت',
+  String get publicDirectory => t(
+    'Samaha Group · Public directory',
+    'سماحة جروب · الدليل العام',
   );
-  String get browseOffline =>
-      t('Browse Samaha Group (offline)', 'تصفح سماحة جروب دون إنترنت');
+  String get browseDirectory =>
+      t('Browse Samaha Group', 'تصفح سماحة جروب');
   String get servicesAndSpecializations =>
       t('Services & specializations', 'الخدمات والتخصصات');
   String get foundersAndTeam =>

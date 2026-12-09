@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -25,9 +26,7 @@ void main() {
           uid: 'uid-new',
           handler: (request, _) async {
             calls.add('${request.method} ${request.url.path}');
-            return jsonOk(
-              profileJson(id: 'uid-new', name: 'Sara', role: 'user'),
-            );
+            return jsonOk(profileJson(id: 'uid-new', name: 'Sara'));
           },
         );
         final auth = AuthService(gateway: gateway, api: api);
@@ -41,11 +40,6 @@ void main() {
         expect(profile.name, 'Sara');
         expect(calls, ['GET /rest/v1/users']);
         expect(gateway.createAccountCalls, 1);
-        // The PKCE wire contract (code_challenge / code_challenge_method /
-        // code_verifier) is asserted against the real
-        // `SupabaseAuthGateway.createAccount` HTTP requests in
-        // test/pkce_email_confirmation_test.dart. This fake gateway performs no
-        // HTTP, so it cannot observe request bodies.
       },
     );
 
@@ -759,7 +753,53 @@ void main() {
   });
 
   group('SupabaseAuthGateway', () {
-    test('public client registration is disabled by default', () async {
+    test(
+      'public client registration uses per-platform native callback by default',
+      () async {
+        for (final entry in const [
+          (TargetPlatform.iOS, 'com.samaha.legal://auth/callback'),
+          (TargetPlatform.android, 'legalserviceapp://auth-callback'),
+        ]) {
+          debugDefaultTargetPlatformOverride = entry.$1;
+          final requests = <http.Request>[];
+          final client = MockClient((request) async {
+            requests.add(request);
+            return http.Response('{}', 200);
+          });
+          final gateway = SupabaseAuthGateway(
+            client: client,
+            supabaseUrl: 'https://qqfzbecwhewswkyxgebu.supabase.co',
+            supabaseAnonKey: 'public-anon-key',
+            sessionStore: MemoryAuthSessionStore(),
+          );
+
+          await expectLater(
+            gateway.createAccount(
+              email: 'sara@example.com',
+              password: 'secret123',
+            ),
+            throwsA(
+              isA<AuthException>().having(
+                (error) => error.code,
+                'code',
+                'email-confirmation-required',
+              ),
+            ),
+          );
+          expect(requests, hasLength(1));
+          expect(requests.single.url.path, endsWith('/auth/v1/signup'));
+          expect(
+            requests.single.url.queryParameters['redirect_to'],
+            entry.$2,
+            reason: '${entry.$1} must use its own allow-listed scheme',
+          );
+          gateway.dispose();
+        }
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
+
+    test('public client registration can be explicitly disabled', () async {
       final requests = <http.Request>[];
       final client = MockClient((request) async {
         requests.add(request);
@@ -770,7 +810,7 @@ void main() {
         supabaseUrl: 'https://qqfzbecwhewswkyxgebu.supabase.co',
         supabaseAnonKey: 'public-anon-key',
         sessionStore: MemoryAuthSessionStore(),
-      pkceStore: MemoryPkceVerifierStore(),
+        allowClientSignup: false,
       );
 
       await expectLater(
@@ -842,7 +882,6 @@ void main() {
           supabaseUrl: 'https://qqfzbecwhewswkyxgebu.supabase.co',
           supabaseAnonKey: 'public-anon-key',
           sessionStore: MemoryAuthSessionStore(),
-      pkceStore: MemoryPkceVerifierStore(),
         );
 
         final user = await gateway.signIn(
@@ -1020,7 +1059,6 @@ void main() {
         supabaseAnonKey: 'public-anon-key',
         authRedirectUrl: 'https://legal.example/auth/callback',
         sessionStore: MemoryAuthSessionStore(),
-      pkceStore: MemoryPkceVerifierStore(),
       );
 
       await gateway.requestPasswordReset(email: 'sara@example.com');
@@ -1029,13 +1067,9 @@ void main() {
         seen?.url.queryParameters['redirect_to'],
         'https://legal.example/auth/callback',
       );
-      // The recovery link is now a PKCE callback, so the request also carries
-      // an S256 challenge. Everything else is unchanged.
-      final body = jsonDecode(seen!.body) as Map<String, dynamic>;
-      expect(body['email'], 'sara@example.com');
-      expect(body['code_challenge_method'], 's256');
-      expect(body['code_challenge'], isA<String>());
-      expect((body['code_challenge'] as String).length, 43);
+      expect(jsonDecode(seen!.body), <String, dynamic>{
+        'email': 'sara@example.com',
+      });
       gateway.dispose();
     });
 
@@ -1070,7 +1104,6 @@ void main() {
         supabaseAnonKey: 'public-anon-key',
         authRedirectUrl: 'https://legal.example/auth/callback',
         sessionStore: MemoryAuthSessionStore(),
-      pkceStore: MemoryPkceVerifierStore(),
       );
 
       final user = await gateway.restoreSession(
@@ -1099,7 +1132,6 @@ void main() {
           supabaseAnonKey: 'public-anon-key',
           authRedirectUrl: 'legal-test://auth/callback',
           sessionStore: MemoryAuthSessionStore(),
-      pkceStore: MemoryPkceVerifierStore(),
         );
         final callbacks = <Uri>[
           Uri.parse('legal-test://auth/callback#type=recovery&expires_in=3600'),
@@ -1244,7 +1276,6 @@ void main() {
           authRedirectUrl: 'https://legal.example/auth/callback',
           allowClientSignup: true,
           sessionStore: MemoryAuthSessionStore(),
-      pkceStore: MemoryPkceVerifierStore(),
         );
         final api = ApiClient(
           client: client,
@@ -1281,6 +1312,84 @@ void main() {
         ]);
         expect(gateway.currentUser, isNull);
         expect(api.token, isNull);
+        api.dispose();
+      },
+    );
+
+    test(
+      'confirmed signup reads the trigger-created profile from PostgREST only',
+      () async {
+        const authUid = '00000000-0000-4000-8000-000000000099';
+        final requests = <http.Request>[];
+        final client = MockClient((request) async {
+          requests.add(request);
+          if (request.url.path.endsWith('/auth/v1/signup')) {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            final metadata = body['data'] as Map<String, dynamic>;
+            expect(metadata['name'], 'Sara Ali');
+            expect(
+              metadata.containsKey('role'),
+              isFalse,
+              reason: 'public clients never supply an authorization role',
+            );
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'access_token': 'supa-access-jwt',
+                'refresh_token': 'supa-refresh-jwt',
+                'user': <String, dynamic>{
+                  'id': authUid,
+                  'email': 'sara@example.com',
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/rest/v1/users') {
+            expect(request.headers['Authorization'], 'Bearer supa-access-jwt');
+            return http.Response(
+              jsonEncode(<dynamic>[
+                <String, dynamic>{
+                  'id': authUid,
+                  'uid': authUid,
+                  'name': 'Sara Ali',
+                  'email': 'sara@example.com',
+                  'role': 'client',
+                },
+              ]),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        });
+        final gateway = SupabaseAuthGateway(
+          client: client,
+          supabaseUrl: 'https://qqfzbecwhewswkyxgebu.supabase.co',
+          supabaseAnonKey: 'public-anon-key',
+          authRedirectUrl: 'https://legal.example/auth/callback',
+          allowClientSignup: true,
+          sessionStore: MemoryAuthSessionStore(),
+        );
+        final api = ApiClient(
+          client: client,
+          idTokenProvider: () => gateway.getAccessToken(),
+          forceRefreshTokenProvider:
+              () => gateway.getAccessToken(forceRefresh: true),
+          currentUidProvider: () => gateway.currentUser?.uid,
+          supabaseUrl: 'https://qqfzbecwhewswkyxgebu.supabase.co',
+          supabaseAnonKey: 'public-anon-key',
+        );
+
+        final profile = await AuthService(gateway: gateway, api: api).register(
+          name: 'Sara Ali',
+          email: 'sara@example.com',
+          password: 'secret123',
+        );
+        expect(profile.uid, authUid);
+        expect(profile.role, 'client');
+        expect(requests.map((request) => request.url.path), [
+          '/auth/v1/signup',
+          '/rest/v1/users',
+        ]);
         api.dispose();
       },
     );

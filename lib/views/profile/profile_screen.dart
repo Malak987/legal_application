@@ -1,17 +1,17 @@
-
-import 'package:legalserviceapp/views/profile/past_orders.dart';
-import 'package:legalserviceapp/views/profile/user_infromation.dart';
 import 'package:flutter/material.dart';
 
-
-
-import '../../constants/colors.dart';
+import '../../config/app_brand_config.dart';
 import '../../state/session_scope.dart';
 import '../../widgets/customapp_bar.dart';
+import '../../widgets/user_initials_avatar.dart';
 import '../authentication/login_screen.dart';
+import '../settings/views/privacyandpolicy.dart';
+import '../settings/views/termsofservices.dart';
 import 'ManageAddress/address_book_screeen.dart';
 import 'change_password.dart';
-import 'delete_account.dart';
+import 'delete_account_screen.dart';
+import 'past_orders.dart';
+import 'user_infromation.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -19,118 +19,89 @@ class ProfileScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-     
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.symmetric(horizontal: 13,vertical: 14),
-          children: [
-            const CustomAppBar(text: 'Profile', text1: ''),
-            const SizedBox(height: 20,),
-            const _AccountHeader(),
-            const SizedBox(height: 12,),
-            ProfileRow(
-              leadingIcon: Icons.person,
-              title: 'User Information',
-              onTap: () {
-                Navigator.of(context).push(MaterialPageRoute(
-                    builder: (context) => const UserInformation()));
-              },
-            ),
-            ProfileRow(
-              leadingIcon: Icons.location_on,
-              title: 'Address Book',
-              onTap: () {
-                Navigator.of(context).push(MaterialPageRoute(
-                    builder: (context) =>  AddressBookScreen()));
-              },
-            ),
-
-            ProfileRow(
-              leadingIcon: Icons.lock,
-              title: 'Change Password',
-              onTap: () {
-                Navigator.of(context).push(MaterialPageRoute(
-                    builder: (context) => const ChangePassword()));
-              },
-            ),
-
-            ProfileRow(
-              leadingIcon: Icons.reorder,
-              title: 'My Orders',
-              onTap: () {
-                Navigator.of(context).push(MaterialPageRoute(
-                    builder: (context) =>  const PastOrders()));
-              },
-            ),
-            const Divider(),
-            // NOTE: there used to be an "Edit Profile" row here that opened
-            // `edit_profile.dart` - a screen showing the sample name
-            // "John Doe" whose Save button did nothing. "User Information"
-            // above is the real editor (SessionController.updateProfile) and
-            // is now the only way to edit a profile.
-            ProfileRow(
-              leadingIcon: Icons.logout,
-              title: 'Sign Out',
-              onTap: () => _signOut(context),
-            ),
-            ProfileRow(
-              leadingIcon: Icons.delete_forever,
-              title: 'حذف الحساب',
-              titleColor: Colors.red.shade700,
-              iconColor: Colors.red.shade700,
-              onTap: () {
-                Navigator.of(context).push(MaterialPageRoute(
-                    builder: (context) => const DeleteAccountScreen()));
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-
-class ProfileRow extends StatelessWidget {
-  final IconData leadingIcon;
-  final String title;
-  final VoidCallback onTap;
-
-  /// Optional overrides so a destructive row can be visually distinct without
-  /// changing the appearance of every existing row.
-  final Color? titleColor;
-  final Color? iconColor;
-
-  const ProfileRow({
-    required this.leadingIcon,
-    required this.title,
-    required this.onTap,
-    this.titleColor,
-    this.iconColor,
-    super.key,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Card(
-        color: Colors.white,
-        elevation: 1,
-        child: Padding(
-          padding: const EdgeInsets.all(12.0),
-          child: Row(
-            children: [
-              Icon(leadingIcon,color: iconColor ?? AppColors.text3Color,),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(fontSize: 16, color: titleColor),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 14),
+              children: [
+                const CustomAppBar(text: 'Profile', text1: ''),
+                const SizedBox(height: 16),
+                const _AccountHeader(),
+                const SizedBox(height: 10),
+                ProfileRow(
+                  leadingIcon: Icons.person_outline,
+                  title: 'User Information',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const UserInformation(),
+                    ),
+                  ),
                 ),
-              ),
-              const Icon(Icons.arrow_forward_ios, size: 16,color: AppColors.text3Color,),
-            ],
+                ProfileRow(
+                  leadingIcon: Icons.location_on_outlined,
+                  title: 'Address Book',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const AddressBookScreen(),
+                    ),
+                  ),
+                ),
+                ProfileRow(
+                  leadingIcon: Icons.lock_outline,
+                  title: 'Change Password',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const ChangePassword(),
+                    ),
+                  ),
+                ),
+                ProfileRow(
+                  leadingIcon: Icons.event_note_outlined,
+                  title: 'My Bookings',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const PastOrders()),
+                  ),
+                ),
+                ProfileRow(
+                  leadingIcon: Icons.privacy_tip_outlined,
+                  title: 'Privacy Policy',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const PrivacyandPolicy(),
+                    ),
+                  ),
+                ),
+                ProfileRow(
+                  leadingIcon: Icons.description_outlined,
+                  title: 'Terms of Service',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const TermsOfServices(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 24),
+                ProfileRow(
+                  leadingIcon: Icons.logout,
+                  title: 'Sign Out',
+                  iconColor: AppBrandConfig.navy,
+                  onTap: () => _signOut(context),
+                ),
+                ProfileRow(
+                  leadingIcon: Icons.delete_forever_outlined,
+                  title: 'Delete Account',
+                  iconColor: Colors.red.shade700,
+                  textColor: Colors.red.shade700,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DeleteAccountScreen(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -138,21 +109,56 @@ class ProfileRow extends StatelessWidget {
   }
 }
 
+class ProfileRow extends StatelessWidget {
+  final IconData leadingIcon;
+  final String title;
+  final VoidCallback onTap;
+  final Color? iconColor;
+  final Color? textColor;
 
-/// Signs the user out and clears the navigation stack.
-///
-/// Replacing the stack (instead of popping) guarantees no authenticated screen
-/// is reachable with the Back gesture afterwards.
+  const ProfileRow({
+    required this.leadingIcon,
+    required this.title,
+    required this.onTap,
+    this.iconColor,
+    this.textColor,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = iconColor ?? AppBrandConfig.navy;
+    return Card(
+      color: Colors.white,
+      elevation: 1,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      child: ListTile(
+        onTap: onTap,
+        leading: Icon(leadingIcon, color: color),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontSize: 16,
+            color: textColor ?? Colors.black87,
+            fontWeight: textColor != null ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+        trailing: Icon(Icons.arrow_forward_ios, size: 16, color: color),
+      ),
+    );
+  }
+}
+
 Future<void> _signOut(BuildContext context) async {
+  final session = SessionScope.read(context);
   final navigator = Navigator.of(context);
-  await SessionScope.read(context).signOut();
+  await session.signOut();
   navigator.pushAndRemoveUntil(
-    MaterialPageRoute(builder: (_) => const LoginScreen()),
+    MaterialPageRoute<void>(builder: (_) => const LoginScreen()),
     (route) => false,
   );
 }
 
-/// The signed-in identity, read from the session rather than hardcoded.
 class _AccountHeader extends StatelessWidget {
   const _AccountHeader();
 
@@ -194,9 +200,10 @@ class _AccountHeader extends StatelessWidget {
         padding: const EdgeInsets.all(14.0),
         child: Row(
           children: [
-            const CircleAvatar(
-              radius: 24,
-              backgroundImage: AssetImage('images/c3.png'),
+            UserInitialsAvatar(
+              name: profile.displayName,
+              imageUrl: profile.avatar,
+              radius: 26,
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -213,10 +220,7 @@ class _AccountHeader extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     profile.email,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: AppColors.text2Color,
-                    ),
+                    style: const TextStyle(fontSize: 13, color: Colors.black54),
                   ),
                 ],
               ),
@@ -224,12 +228,16 @@ class _AccountHeader extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
-                color: AppColors.bgColor,
+                color: AppBrandConfig.navy.withAlpha(18),
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
                 profile.role,
-                style: const TextStyle(fontSize: 12),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppBrandConfig.navy,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],

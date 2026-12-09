@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../constants/colors.dart';
 import '../../models/product_model.dart';
+import '../../widgets/user_initials_avatar.dart';
 import '../../services/api_client.dart';
 import '../../services/app_repository.dart';
 import '../../state/session_scope.dart';
@@ -217,7 +218,10 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
                         width: 110,
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(8),
-                          child: _LawyerPhoto(path: lawyer.imagePath),
+                          child: PublicInitialsPortrait(
+                            name: lawyer.name,
+                            rawImage: lawyer.imagePath,
+                          ),
                         ),
                       ),
                     ),
@@ -346,41 +350,6 @@ class _PopularLawyersScreenState extends State<PopularLawyersScreen> {
     );
   }
 
-}
-
-/// Lawyer photo with a bundled fallback.
-///
-/// The `image` field is a remote URL for real records and a bundled path for
-/// the older seeded data, so both forms are accepted.
-class _LawyerPhoto extends StatelessWidget {
-  const _LawyerPhoto({required this.path});
-
-  final String path;
-
-  @override
-  Widget build(BuildContext context) {
-    final fallback = Image.asset(
-      'images/lawyer2.png',
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => Container(
-        color: AppColors.bgColor,
-        child: const Icon(Icons.person, color: AppColors.text3Color),
-      ),
-    );
-    if (path.isEmpty) return fallback;
-    if (path.startsWith('http')) {
-      return Image.network(
-        path,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => fallback,
-      );
-    }
-    return Image.asset(
-      path,
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => fallback,
-    );
-  }
 }
 
 class _Status extends StatelessWidget {

@@ -32,3 +32,16 @@ Runner/GeneratedPluginRegistrant.*
 !default.mode2v3
 !default.pbxuser
 !default.perspectivev3
+
+# Local signing overrides & Apple distribution material (never commit)
+SamahaSigning.xcconfig
+Flutter/SamahaSigning.xcconfig
+private_keys/
+**/private_keys/
+AuthKey_*.p8
+*.p8
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile

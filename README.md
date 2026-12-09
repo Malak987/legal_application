@@ -1,6 +1,6 @@
 # Legal Services — Mobile App (`legal_app`)
 
-Flutter client for the Legal Services platform. It uses **Supabase** directly: Supabase Auth (password sign-in, refresh-token sessions, password recovery), PostgREST/RPC under RLS, and private Storage. AI/document-upload Edge Function source exists, but no Edge Functions are deployed to the connected project yet; those screens are not live. The client does not call the Express/Cloud Functions API and has no Firebase client SDK/configuration dependency.
+Flutter client for **Samaha Legal** (`com.samaha.legal`). It uses **Supabase** directly: Supabase Auth (email/password sign-in, rotating refresh-token sessions, native email-confirmation and password-recovery callbacks), PostgREST/RPC under RLS, and the authenticated `delete-my-account` Edge Function for permanent self-service account deletion. AI/Gemini and client document-upload features were removed completely. The client has no Firebase client SDK/configuration dependency.
 
 ## Supabase configuration (required)
 
@@ -10,7 +10,7 @@ The app needs two **public** values, compiled in as Dart defines:
 |--------|-------|
 | `SUPABASE_URL` | `https://qqfzbecwhewswkyxgebu.supabase.co` (default if omitted) |
 | `SUPABASE_ANON_KEY` | The project's public **publishable** key (`sb_publishable_…`) or legacy **anon** key. No default. |
-| `SUPABASE_AUTH_REDIRECT_URL` | `https://legal-dashboard-1.web.app/auth/callback` — the verified HTTPS callback used by mobile password recovery. Lawyer invitations are activated on the web dashboard and do not use a native callback. It is already in the Supabase Auth redirect allow-list. |
+| `SUPABASE_AUTH_REDIRECT_URL` | Optional explicit override. When empty (default), iOS uses `com.samaha.legal://auth/callback` and Android uses `legalserviceapp://auth-callback`. Both native URIs must be allow-listed in Supabase Auth → URL Configuration. Lawyer invitations are activated only on the web dashboard (`https://legal-dashboard-1.web.app/auth/callback`). |
 
 `lib/config/supabase_client_config.dart` validates these values **once at startup**: presence, URL format (`https`; `http` only for localhost/`10.0.2.2`), public-key format, wrong-project legacy keys, and secret/service-role keys. The one validated config is shared by sign-in, session restoration and every data request. If it is invalid, the app shows a configuration screen that names the missing define and makes no network request.
 

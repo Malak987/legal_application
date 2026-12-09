@@ -8,6 +8,7 @@ import '../../../widgets/customapp_bar.dart';
 import '../../../widgets/custombtn.dart';
 import '../../../widgets/detailstext1.dart';
 import '../../../widgets/detailstext2.dart';
+import '../../../widgets/user_initials_avatar.dart';
 import '../../availablitycalendar/avaialblity_calendar.dart';
 import '../../reviews/writereview.dart';
 
@@ -129,16 +130,11 @@ class CompletedOrdersState extends State<CompletedOrders> {
                                             child: ClipRRect(
                                               borderRadius:
                                                   BorderRadius.circular(8),
-                                              child: Image.asset(
-                                                'images/lawyer2.png',
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (_, __, ___) =>
-                                                    const Center(
-                                                  child: Icon(
-                                                    Icons.person,
-                                                    color: AppColors.text3Color,
-                                                  ),
-                                                ),
+                                              child: PublicInitialsPortrait(
+                                                name: lawyerName,
+                                                rawImage:
+                                                    b['lawyerImage']
+                                                        ?.toString(),
                                               ),
                                             ),
                                           ),

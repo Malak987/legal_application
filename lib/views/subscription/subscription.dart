@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../../config/app_brand_config.dart';
 
 import '../../constants/colors.dart';
 import '../../services/api_client.dart';
@@ -161,6 +164,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     }
   }
 
+  static bool get _isIosClient =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -264,9 +270,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         ],
         const Text1(text1: 'Available Legal Plans', size: 20),
         const SizedBox(height: 6),
-        const Text2(
-          text2:
-              'Request a subscription plan below. New subscriptions start as Pending until confirmed by an administrator.',
+        Text2(
+          text2: _isIosClient
+              ? 'Legal service packages are arranged directly with Samaha after confirming scope and fees. Contact our office to activate a package.'
+              : 'Request a subscription plan below. New subscriptions start as Pending until confirmed by an administrator.',
         ),
         const SizedBox(height: 14),
         Expanded(
@@ -279,12 +286,23 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           ),
         ),
         const SizedBox(height: 10),
-        CustomButton(
-          text: _submitting
-              ? 'Submitting...'
-              : 'Subscribe to ${_planTitle(selectedPlan)}',
-          onTap: _submitting ? () {} : () => _requestSubscription(selectedPlan),
-        ),
+        if (_isIosClient)
+          CustomButton(
+            text: 'Contact Samaha about ${_planTitle(selectedPlan)}',
+            onTap: () => AppBrandConfig.emailSupport(
+              context,
+              subject: 'Legal service package: ${_planTitle(selectedPlan)}',
+            ),
+          )
+        else
+          CustomButton(
+            text: _submitting
+                ? 'Submitting...'
+                : 'Subscribe to ${_planTitle(selectedPlan)}',
+            onTap: _submitting
+                ? null
+                : () => _requestSubscription(selectedPlan),
+          ),
       ],
     );
   }
@@ -294,8 +312,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     final planName =
         (sub['planTitle'] ?? sub['planName'] ?? 'Subscription').toString();
     final status = (sub['status'] ?? 'Pending').toString();
+    // iOS never mutates subscriptions in-app (neither create nor cancel RPC):
+    // package changes go through Samaha office contact instead.
     final canCancel =
-        status == 'Pending' || status == 'Active';
+        !_isIosClient && (status == 'Pending' || status == 'Active');
 
     return Container(
       width: double.infinity,
