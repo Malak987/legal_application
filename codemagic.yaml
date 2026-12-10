@@ -69,3 +69,64 @@ workflows:
         auth: integration
         submit_to_testflight: false
         submit_to_app_store: false
+
+  # Samaha iOS - Preflight Build (manual only, no automatic triggers).
+  # Compile-only check before Apple signing is completed: no ios_signing, no
+  # App Store Connect integration, no publishing, no variable groups, and no
+  # production backend. The client values below are deliberate non-production
+  # placeholders (.invalid host) that satisfy ios/Scripts/pre_build_guard.sh.
+  # The unsigned Runner.app is for review only and must never be signed or
+  # distributed. The ios-internal-testflight workflow above is unaffected.
+  ios-preflight-build:
+    name: Samaha iOS - Preflight Build
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      flutter: 3.47.2
+      xcode: latest
+      cocoapods: default
+      vars:
+        PREFLIGHT_SUPABASE_URL: https://samaha-preflight.invalid
+        PREFLIGHT_SUPABASE_ANON_KEY: samaha-preflight-no-backend
+        PREFLIGHT_AUTH_REDIRECT_URL: com.samaha.legal://auth/callback
+    scripts:
+      - name: Report toolchain
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          flutter --version
+          xcodebuild -version
+          pod --version
+      - name: Resolve Flutter packages (lockfile enforced)
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+      - name: Install CocoaPods
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd ios
+          pod install
+      - name: Build unsigned iOS release
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          mkdir -p build/ios/preflight
+          flutter build ios --release --no-codesign \
+            --dart-define=SUPABASE_URL="$PREFLIGHT_SUPABASE_URL" \
+            --dart-define=SUPABASE_ANON_KEY="$PREFLIGHT_SUPABASE_ANON_KEY" \
+            --dart-define=SUPABASE_AUTH_REDIRECT_URL="$PREFLIGHT_AUTH_REDIRECT_URL" \
+            --dart-define=ENABLE_CLIENT_SIGNUP=true \
+            2>&1 | tee build/ios/preflight/flutter_build_ios.log
+      - name: Package unsigned Runner.app for review
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          test -d build/ios/iphoneos/Runner.app
+          ditto -c -k --keepParent build/ios/iphoneos/Runner.app \
+            build/ios/preflight/Runner-unsigned.app.zip
+    artifacts:
+      - ios/Podfile.lock
+      - build/ios/preflight/*.log
+      - build/ios/preflight/*.zip
