@@ -1,4 +1,4 @@
-# Internal TestFlight only. Configure the samaha_apple integration, the
+# Internal TestFlight only. Configure the samaha_apple_manager integration, the
 # samaha_ci variable group, and App Store signing identities in Codemagic.
 # This workflow uploads to App Store Connect but does not submit for beta or
 # App Store review. No automatic triggers: start it manually.
@@ -8,7 +8,7 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 120
     integrations:
-      app_store_connect: samaha_apple
+      app_store_connect: samaha_apple_manager
     environment:
       flutter: 3.47.2
       xcode: latest
