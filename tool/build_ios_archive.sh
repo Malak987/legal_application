@@ -1036,7 +1036,7 @@ verify_signed_app() {
   [ "$bundle" = "com.samaha.legal" ] || die "Wrong signed bundle: $bundle"
   [ -f "$app/embedded.mobileprovision" ] || die "Missing embedded provisioning profile: $app"
 }
-SIGNED_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$ARCHIVE_PATH/Info.plist" 2>/dev/null || true)"
+SIGNED_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$ARCHIVED_APP/Info.plist" 2>/dev/null || true)"
 [ "$SIGNED_BUNDLE_ID" = "com.samaha.legal" ] || die "Signed bundle ID is '$SIGNED_BUNDLE_ID', expected com.samaha.legal."
 SIGNED_TEAM_ID="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:TeamIdentifier' "$ARCHIVE_PATH/Info.plist" 2>/dev/null || true)"
 if [ -n "$SIGNED_TEAM_ID" ]; then
@@ -1051,7 +1051,9 @@ verify_signed_app "$ARCHIVED_APP"
   IPA_VERIFY_DIR="$(mktemp -d)"
   trap 'rm -rf "$IPA_VERIFY_DIR"' EXIT
   ditto -x -k "$IPA_PATH" "$IPA_VERIFY_DIR"
-  verify_signed_app "$IPA_VERIFY_DIR/Payload/Runner.app"
+  set -- "$IPA_VERIFY_DIR"/Payload/*.app
+  [ "$#" -eq 1 ] && [ -d "$1" ] || die "Expected exactly one app inside IPA Payload"
+  verify_signed_app "$1"
 )
 log "Verified actual archive and IPA distribution signatures for $DEVELOPMENT_TEAM"
 SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ARCHIVED_APP/Info.plist" 2>/dev/null || true)"
