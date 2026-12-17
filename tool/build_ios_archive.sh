@@ -1022,17 +1022,38 @@ if ! IPA_PATH="$(find_single_ipa "$IPA_DIR")"; then
 fi
 [ -f "$IPA_PATH" ] || die "IPA export is not a regular file: $IPA_PATH"
 
-SIGNED_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleIdentifier' "$ARCHIVE_PATH/Info.plist" 2>/dev/null || true)"
+ARCHIVED_APP="$ARCHIVE_PATH/Products/Applications/Runner.app"
+verify_signed_app() {
+  local app="$1" details team identity bundle
+  [ -d "$app" ] || die "Signed app missing: $app"
+  codesign --verify --deep --strict "$app" || die "Invalid code signature: $app"
+  details="$(codesign -dvv "$app" 2>&1)" || die "Cannot inspect signature: $app"
+  team="$(printf '%s\n' "$details" | sed -n 's/^TeamIdentifier=//p')"
+  identity="$(printf '%s\n' "$details" | sed -n 's/^Authority=//p' | head -n 1)"
+  signed_team_matches "$team" "$DEVELOPMENT_TEAM" || die "Actual signature TeamIdentifier '$team' does not match $DEVELOPMENT_TEAM"
+  signing_identity_is_distribution "$identity" || die "Actual signing identity '$identity' is not Distribution"
+  bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+  [ "$bundle" = "com.samaha.legal" ] || die "Wrong signed bundle: $bundle"
+  [ -f "$app/embedded.mobileprovision" ] || die "Missing embedded provisioning profile: $app"
+}
+SIGNED_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$ARCHIVE_PATH/Info.plist" 2>/dev/null || true)"
 [ "$SIGNED_BUNDLE_ID" = "com.samaha.legal" ] || die "Signed bundle ID is '$SIGNED_BUNDLE_ID', expected com.samaha.legal."
 SIGNED_TEAM_ID="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:TeamIdentifier' "$ARCHIVE_PATH/Info.plist" 2>/dev/null || true)"
-signed_team_matches "$SIGNED_TEAM_ID" "$DEVELOPMENT_TEAM" || \
-  die "Archive TeamIdentifier هو '${SIGNED_TEAM_ID:-فارغ/missing}' بينما المتوقع '$DEVELOPMENT_TEAM'. التوقيع الفارغ أو بفريق مختلف مرفوض؛ راجع SamahaSigning.xcconfig و Signing & Capabilities و ExportOptions.plist."
+if [ -n "$SIGNED_TEAM_ID" ]; then
+  signed_team_matches "$SIGNED_TEAM_ID" "$DEVELOPMENT_TEAM" || die "Archive metadata team mismatch: $SIGNED_TEAM_ID"
+fi
 SIGNED_IDENTITY="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:SigningIdentity' "$ARCHIVE_PATH/Info.plist" 2>/dev/null || true)"
-signing_identity_is_distribution "$SIGNED_IDENTITY" || \
-  die "هوية توقيع الأرشيف '${SIGNED_IDENTITY:-فارغة}' ليست شهادة Distribution صالحة للرفع إلى App Store Connect. فعّل Automatically manage signing بفريق $DEVELOPMENT_TEAM أو ثبّت شهادة توزيع وبروفايل صالحَين."
-ARCHIVED_APP="$ARCHIVE_PATH/Products/Applications/Runner.app"
-[ -f "$ARCHIVED_APP/embedded.mobileprovision" ] || \
-  die "بروفايل التوفير embedded.mobileprovision غير موجود داخل $ARCHIVED_APP — راجع إعدادات التوقيع والبروفايل قبل التصدير أو الرفع."
+if [ -n "$SIGNED_IDENTITY" ]; then
+  signing_identity_is_distribution "$SIGNED_IDENTITY" || die "Archive metadata identity is not Distribution: $SIGNED_IDENTITY"
+fi
+verify_signed_app "$ARCHIVED_APP"
+(
+  IPA_VERIFY_DIR="$(mktemp -d)"
+  trap 'rm -rf "$IPA_VERIFY_DIR"' EXIT
+  ditto -x -k "$IPA_PATH" "$IPA_VERIFY_DIR"
+  verify_signed_app "$IPA_VERIFY_DIR/Payload/Runner.app"
+)
+log "Verified actual archive and IPA distribution signatures for $DEVELOPMENT_TEAM"
 SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ARCHIVED_APP/Info.plist" 2>/dev/null || true)"
 BUNDLE_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$ARCHIVED_APP/Info.plist" 2>/dev/null || true)"
 is_valid_short_version "$SHORT_VERSION" || \
