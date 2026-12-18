@@ -23,9 +23,9 @@ class BrandIdentity {
 
   static const String websiteUrl = 'https://samaha-group.com';
   static const String privacyPolicyUrl =
-      'https://legal-dashboard-1.web.app/privacy.html';
+      'https://samaha-legal-support.fancyflamingo8.chatgpt.site/privacy.html';
   static const String termsOfServiceUrl =
-      'https://legal-dashboard-1.web.app/terms.html';
+      'https://samaha-legal-support.fancyflamingo8.chatgpt.site/terms.html';
 
   static const String effectiveDate = 'December 6, 2026';
   static const String effectiveDateAr = '٦ ديسمبر ٢٠٢٦';
