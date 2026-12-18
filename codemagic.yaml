@@ -90,8 +90,8 @@ workflows:
       vars:
         SUPABASE_URL: https://qqfzbecwhewswkyxgebu.supabase.co
         SUPABASE_AUTH_REDIRECT_URL: com.samaha.legal://auth/callback
-        PRIVACY_POLICY_URL: https://samaha-legal-support.fancyflamingo8.chatgpt.site/privacy.html
-        TERMS_URL: https://samaha-legal-support.fancyflamingo8.chatgpt.site/terms.html
+        PRIVACY_POLICY_URL: https://samaha-legal-support.fancyflamingo8.chatgpt.site/privacy
+        TERMS_URL: https://samaha-legal-support.fancyflamingo8.chatgpt.site/terms
     scripts:
       - name: Validate required settings and dependencies
         script: |
