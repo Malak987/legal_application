@@ -14,7 +14,9 @@
 #
 # Release tracks:
 #   store-candidate (default)   full live gates: delete-my-account JWT + public Hosting legal URLs
-#                               + published Samaha directory manifest; repo ExportOptions.plist (automatic).
+#                               + published Samaha directory manifest when enabled; repo ExportOptions.plist (automatic).
+#   --without-editorial-directory   disables the separate editorial feature in the actual binary;
+#                                   its manifest check is not applicable, all other gates remain.
 #   internal-testflight         keeps ALL security/quality gates (public key only, delete-my-account JWT
 #                               fail-closed, generated LegalContent pages, analyze/test, icons, Distribution
 #                               cert + App Store profile); records D-06 Hosting URLs and unpublished D-05
@@ -59,6 +61,7 @@ SKIP_REMOTE=0
 SELF_TEST=0
 CI_USE_PROFILES=0
 RELEASE_TRACK="store-candidate"
+EDITORIAL_DIRECTORY_ENABLED=1
 CLI_APPLE_ID=""
 CLI_EXPORT_OPTIONS=""
 while [ "$#" -gt 0 ]; do
@@ -76,6 +79,7 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || { echo "--export-options-plist requires a path" >&2; exit 64; }
       CLI_EXPORT_OPTIONS="$2"; shift 2 ;;
     --export-options-plist=*) CLI_EXPORT_OPTIONS="${1#--export-options-plist=}"; shift ;;
+    --without-editorial-directory) EDITORIAL_DIRECTORY_ENABLED=0; shift ;;
     --ci-use-profiles) CI_USE_PROFILES=1; shift ;;
     --skip-remote-checks) SKIP_REMOTE=1; shift ;;
     --self-test) SELF_TEST=1; shift ;;
@@ -494,7 +498,7 @@ check_public_legal_urls() {
 
 remote_preflight() {
   local supabase_url="$1" anon_key="$2" privacy_url="$3" terms_url="$4"
-  local track="${5:-store-candidate}" repo_root="${6:-$REPO_ROOT}"
+  local track="${5:-store-candidate}" repo_root="${6:-$REPO_ROOT}" directory_enabled="${7:-1}"
   local failed=0 dir_rc=0 host_rc=0
   local sec_state="PASS" bundled_state="NOT_APPLICABLE" host_state="OK" dir_state="PUBLISHED" external_state="YES"
   is_valid_release_track "$track" || return 1
@@ -504,6 +508,11 @@ remote_preflight() {
     failed=1
   fi
 
+  case "$directory_enabled" in 0|1) ;; *) return 1 ;; esac
+  if [ "$directory_enabled" -eq 0 ]; then
+    dir_state="DISABLED_IN_BINARY"
+    log "Editorial directory is disabled in this release; manifest not applicable."
+  else
   if check_directory_manifest "$supabase_url" "$anon_key"; then
     dir_rc=0
   else
@@ -524,6 +533,7 @@ remote_preflight() {
       failed=1
       ;;
   esac
+  fi
 
   if check_public_legal_urls "$privacy_url" "$terms_url"; then
     host_rc=0
@@ -547,7 +557,7 @@ remote_preflight() {
       printf '\033[1;31m[خطأ]\033[0m الصفحات القانونية المولّدة من LegalContent مفقودة أو غير مكتملة؛ لا يُبنى حتى مسار TestFlight الداخلي بدونها.\n' >&2
       failed=1
     fi
-    if [ "$host_state" != "OK" ] || [ "$dir_state" != "PUBLISHED" ]; then
+    if [ "$host_state" != "OK" ] || { [ "$dir_state" != "PUBLISHED" ] && [ "$dir_state" != "DISABLED_IN_BINARY" ]; }; then
       external_state="NO"
     fi
   fi
@@ -623,9 +633,10 @@ if [ "$SELF_TEST" -eq 1 ]; then
   assert_false is_valid_bundle_version ""
 
   run_mock_case() {
-    local mock="$1" want="$2" track="${3:-store-candidate}" legal_root="${4:-$REPO_ROOT}"
+    local mock="$1" want="$2" track="${3:-store-candidate}" legal_root="${4:-$REPO_ROOT}" directory_enabled="${5:-1}"
     local label="$mock" rc out
     if [ "$track" != "store-candidate" ]; then label="${track}:${mock}"; fi
+    if [ "$directory_enabled" -eq 0 ]; then label="${label}:without-editorial-directory"; fi
     MOCK_CASE="$mock"
     http_status() {
       case "$MOCK_CASE:$2" in
@@ -655,7 +666,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
     SELF_TOTAL=$((SELF_TOTAL + 1))
     set +e
     out="$(remote_preflight "https://example.supabase.co" "sb_publishable_test" \
-      "https://x.test/privacy.html" "https://x.test/terms.html" "$track" "$legal_root" 2>&1)"
+      "https://x.test/privacy.html" "https://x.test/terms.html" "$track" "$legal_root" "$directory_enabled" 2>&1)"
     rc=$?
     set -e
     if [ "$rc" -ne "$want" ]; then
@@ -683,6 +694,10 @@ if [ "$SELF_TEST" -eq 1 ]; then
   run_mock_case dir-missing 1
   run_mock_case dir-bad-sha 1
   run_mock_case dir-offline 1
+  run_mock_case dir-missing 0 store-candidate "$REPO_ROOT" 0
+  run_mock_case fn-404 1 store-candidate "$REPO_ROOT" 0
+  run_mock_case fn-nojwt 1 store-candidate "$REPO_ROOT" 0
+  run_mock_case spa 1 store-candidate "$REPO_ROOT" 0
 
   # internal-testflight: D-06 SPA Hosting + pending 0810/D-05 are external blockers ONLY;
   # security, transport/contract errors, and missing LegalContent pages stay FATAL.
@@ -907,7 +922,7 @@ if [ "$SKIP_REMOTE" -eq 1 ]; then
   warn "تم تخطي فحوصات السيرفر ودليل سماحة وروابط الخصوصية (--skip-remote-checks). لا ترفع النسخة النهائية لـ App Review قبل تشغيل الفحص كاملاً."
 else
   remote_preflight "$SUPABASE_URL_RESOLVED" "$SUPABASE_ANON_KEY_RESOLVED" "$PRIVACY_URL_RESOLVED" "$TERMS_URL_RESOLVED" \
-    "$RELEASE_TRACK" "$REPO_ROOT" || \
+    "$RELEASE_TRACK" "$REPO_ROOT" "$EDITORIAL_DIRECTORY_ENABLED" || \
     die "أوقفنا البناء لحمايتك من رفض Apple أو خلل أمني/تعاقدي. أصلح النقاط المميزة بـ [خطأ] أعلاه (أو راجع APP_STORE_IOS_GUIDE_AR.md)."
 fi
 
@@ -919,6 +934,10 @@ flutter analyze --no-fatal-infos
 
 log "Running flutter test..."
 flutter test
+if [ "$EDITORIAL_DIRECTORY_ENABLED" -eq 0 ]; then
+  log "Testing disabled editorial directory in the exact release configuration..."
+  flutter test --dart-define=ENABLE_SAMAHA_EDITORIAL_DIRECTORY=false --plain-name "store release hides editorial directory and makes no directory request" test/samaha_offline_navigation_test.dart
+fi
 
 log "Checking legal web pages drift..."
 dart run tool/generate_legal_pages.dart --check
@@ -947,6 +966,9 @@ PY
 # 4. Flutter + locked CocoaPods + Archive + Export IPA
 # ---------------------------------------------------------------------------
 BUILD_ARGS=()
+if [ "$EDITORIAL_DIRECTORY_ENABLED" -eq 0 ]; then
+  BUILD_ARGS+=("--dart-define=ENABLE_SAMAHA_EDITORIAL_DIRECTORY=false")
+fi
 if [ -n "${IOS_BUILD_NAME:-}" ]; then BUILD_ARGS+=("--build-name=$IOS_BUILD_NAME"); fi
 if [ -n "${IOS_BUILD_NUMBER:-}" ]; then BUILD_ARGS+=("--build-number=$IOS_BUILD_NUMBER"); fi
 

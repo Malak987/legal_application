@@ -13,6 +13,13 @@ class BrandIdentity {
   static const String legalEntityAr =
       'سماحة للمحاماة والاستشارات القانونية — سماحة جروب';
 
+  /// Temporary release switch for the separate editorial directory only.
+  /// Operational lawyer search and bookings do not depend on this switch.
+  static bool get editorialDirectoryEnabled => const bool.fromEnvironment(
+    'ENABLE_SAMAHA_EDITORIAL_DIRECTORY',
+    defaultValue: true,
+  );
+
   static const String bundleId = 'com.samaha.legal';
   static const String iosAuthCallback = 'com.samaha.legal://auth/callback';
 

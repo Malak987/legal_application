@@ -70,7 +70,8 @@ workflows:
         submit_to_testflight: false
         submit_to_app_store: false
 
-  # Store candidate: strict public directory, legal URL and security gates.
+  # Store candidate: editorial directory disabled in the binary pending backend deployment.
+  # Strict legal URL, deletion/security, signing and quality gates remain.
   ios-store-candidate:
     name: Samaha iOS - App Store Candidate
     instance_type: mac_mini_m2
@@ -128,6 +129,7 @@ workflows:
           mkdir -p "$HOME/samaha_export"
           bash tool/build_ios_archive.sh \
             --release-track store-candidate \
+            --without-editorial-directory \
             --ci-use-profiles \
             --export-options-plist "$HOME/samaha_export/ExportOptions.plist"
     artifacts:

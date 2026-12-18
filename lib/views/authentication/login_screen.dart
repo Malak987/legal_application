@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../config/app_brand_config.dart';
+import '../../config/brand_identity.dart';
 import '../../constants/colors.dart';
 import '../../state/session_scope.dart';
 import '../../widgets/custombtn.dart';
@@ -223,8 +224,10 @@ class _LoginScreenState extends State<LoginScreen> {
                                         : 'Login',
                                     onTap: _isLoading ? null : _handleLogin,
                                   ),
-                                  const SizedBox(height: 10),
-                                  const SamahaDirectoryEntryButton(),
+                                  if (BrandIdentity.editorialDirectoryEnabled) ...[
+                                    const SizedBox(height: 10),
+                                    const SamahaDirectoryEntryButton(),
+                                  ],
                                   const SizedBox(height: 16),
                                   Wrap(
                                     alignment: WrapAlignment.center,

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../commonwidgets/home_widget.dart';
 import '../../commonwidgets/product_card.dart';
+import '../../config/brand_identity.dart';
 import '../../constants/colors.dart';
 import '../../models/legal_category.dart';
 import '../../models/paginated_result.dart';
@@ -71,7 +72,9 @@ class _HomePageState extends State<HomePage> {
           ).fetchCatalog,
       language: WidgetsBinding.instance.platformDispatcher.locale.languageCode,
     );
-    unawaited(_samaha.load());
+    if (BrandIdentity.editorialDirectoryEnabled) {
+      unawaited(_samaha.load());
+    }
     _load();
     _loadCategories();
   }
@@ -313,7 +316,7 @@ class _HomePageState extends State<HomePage> {
     await Future.wait([
       _load(),
       _loadCategories(),
-      _samaha.refresh(),
+      if (BrandIdentity.editorialDirectoryEnabled) _samaha.refresh(),
       _loadFavorites(),
     ]);
   }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../config/brand_identity.dart';
 import '../../config/supabase_client_config.dart';
 import '../../services/samaha_repository.dart';
 import '../../state/samaha_controller.dart';
@@ -52,6 +53,7 @@ class _SamahaPublicDirectoryState extends State<SamahaPublicDirectory> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!BrandIdentity.editorialDirectoryEnabled) return;
     final controller = _controller;
     if (controller == null) {
       _createController();
@@ -63,6 +65,7 @@ class _SamahaPublicDirectoryState extends State<SamahaPublicDirectory> {
   @override
   void didUpdateWidget(covariant SamahaPublicDirectory oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!BrandIdentity.editorialDirectoryEnabled) return;
     if (!identical(widget.repository, oldWidget.repository)) {
       _controller?.dispose();
       _ownedRepository?.dispose();
@@ -98,6 +101,7 @@ class SamahaDirectoryEntryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!BrandIdentity.editorialDirectoryEnabled) return const SizedBox.shrink();
     final api = SessionScope.maybeRead(context)?.repository.apiClient;
     final config = api?.config ?? SupabaseClientConfig.environment;
     if (!config.isValid) return const SizedBox.shrink();

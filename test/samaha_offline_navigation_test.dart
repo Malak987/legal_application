@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:legalserviceapp/app_bootstrap.dart';
+import 'package:legalserviceapp/config/brand_identity.dart';
 import 'package:legalserviceapp/config/supabase_client_config.dart';
 import 'package:legalserviceapp/models/samaha_catalog.dart';
 import 'package:legalserviceapp/services/samaha_repository.dart';
@@ -67,6 +68,34 @@ Future<void> pumpDirectoryWidget(
 }
 
 void main() {
+  testWidgets(
+    'store release hides editorial directory and makes no directory request',
+    (tester) async {
+      await pumpDirectoryWidget(
+        tester,
+        const LoginScreen(),
+        size: const Size(800, 1000),
+      );
+      expect(find.byKey(const ValueKey('samaha-public-entry')), findsNothing);
+      expect(find.byType(LoginScreen), findsOneWidget);
+      var attempts = 0;
+      final repository = samahaTestRepository(
+        handler: (request, _) async {
+          attempts++;
+          return maybeSamahaRpcResponse(request)!;
+        },
+      );
+      addTearDown(repository.dispose);
+      await pumpDirectoryWidget(
+        tester,
+        SamahaPublicDirectory(language: 'en', repository: repository),
+      );
+      expect(find.byType(SamahaDirectoryPage), findsNothing);
+      expect(attempts, 0);
+    },
+    skip: BrandIdentity.editorialDirectoryEnabled,
+  );
+
   test(
     'SamahaTestSession counts operational attempts per method+path while Samaha RPCs stay on fixture',
     () async {
